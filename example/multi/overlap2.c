@@ -1803,6 +1803,7 @@ typedef struct global
   /* tetrahedral example */
   const char         *input_file;
   sc_array_t         *tets;
+  sc_array_t         *queries;
 }
 global_t;
 
@@ -3451,6 +3452,30 @@ tets_read_scda_file (global_t *g)
   SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
                   "scda_fclose after read failed");
 }
+
+static void
+tets_query_centers (global_t *g)
+{
+  size_t              itz;
+  tets_t             *tet;
+  simple_point_t     *sp;
+  int                 i;
+
+  g->queries =
+    sc_array_new_count (sizeof (simple_point_t), g->tets->elem_count);
+
+  /* query the tetrahedra centroids */
+  for (itz = 0; itz < g->tets->elem_count; itz++) {
+    sp = (simple_point_t *) sc_array_index (g->queries, itz);
+    tet = (tets_t *) sc_array_index (g->tets, itz);
+    for (i = 0; i < 3; i++) {
+      sp->cp.xyz[i] =
+        (tet->coords[i] + tet->coords[3 + i] + tet->coords[6 + i] +
+         tet->coords[9 + i]) / 4.;
+    }
+  }
+}
+
 #endif
 /* ---------------------------------------------------------------------- */
 /*                           EXAMPLE APPLICATIONS                         */
@@ -3861,7 +3886,11 @@ tets_run (global_t *g)
   /* read in the tetrahedra from the passed input file */
   tets_read_scda_file (g);
 
+  /* query centroids of tetrahedra */
+  tets_query_centers (g);
+
   /* free tetrahedra array again */
+  sc_array_destroy_null (&g->queries);
   sc_array_destroy_null (&g->tets);
 }
 #endif
