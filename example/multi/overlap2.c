@@ -3527,7 +3527,172 @@ tets_query_centers (global_t *g)
         (tet->coords[i] + tet->coords[3 + i] + tet->coords[6 + i] +
          tet->coords[9 + i]) / 4.;
     }
+    sp->data.myvalue = 1.;      /* just for testing */
   }
+}
+
+/* Print the coordinates of a tetrahedron to a given file. */
+static void
+tets_print_tet (FILE *file, tets_t *tet)
+{
+  int                 ip;
+
+  for (ip = 0; ip < 4; ip++) {
+    fprintf (file,
+             "          %16.8e %16.8e %16.8e\n",
+             tet->coords[3 * ip], tet->coords[3 * ip + 1],
+             tet->coords[3 * ip + 2]);
+  }
+}
+
+/* Write the local triangles to vtk. */
+static void
+tets_write_local_tets_to_vtk (global_t *g)
+{
+  FILE               *file;
+  char                file_name[BUFSIZ];
+  size_t              itz, skz;
+  int                 ip;
+  tets_t             *tet;
+  size_t              num_tets;
+  simple_point_t     *sp;
+
+  snprintf (file_name, BUFSIZ, "p8est_consumer_%04d.vtu", g->glorank);
+  file = fopen (file_name, "wb");
+
+  /* print_header */
+  num_tets = g->tets->elem_count;
+  fprintf (file, "<?xml version=\"1.0\"?>\n");
+  fprintf (file, "<VTKFile type=\"UnstructuredGrid\" version=\"0.1\"");
+  fprintf (file, " byte_order=\"LittleEndian\">\n");
+  fprintf (file, "  <UnstructuredGrid>\n");
+  fprintf (file,
+           "    <Piece NumberOfPoints=\"%lld\" NumberOfCells=\"%lld\">\n",
+           (long long) 4 * num_tets, (long long) num_tets);
+
+  /* write points */
+  fprintf (file, "      <Points>\n");
+  fprintf (file, "        <DataArray type=\"%s\" Name=\"Position\""
+           " NumberOfComponents=\"3\" format=\"%s\">\n", "Float32", "ascii");
+  for (itz = 0; itz < g->tets->elem_count; itz++) {
+    tet = (tets_t *) sc_array_index (g->tets, itz);
+    tets_print_tet (file, tet);
+  }
+  fprintf (file, "        </DataArray>\n");
+  fprintf (file, "      </Points>\n");
+
+  /* write cells */
+  fprintf (file, "      <Cells>\n");
+  fprintf (file,
+           "        <DataArray type=\"%s\" Name=\"connectivity\""
+           " format=\"%s\">\n", "Int32", "ascii");
+  for (itz = 0; itz < num_tets; ++itz) {
+    fprintf (file, "         ");
+    for (ip = 0; ip < 4; ip++) {
+      fprintf (file, " %lld", (long long) 4 * itz + ip);
+    }
+    fprintf (file, "\n");
+  }
+  fprintf (file, "        </DataArray>\n");
+
+  /* write cell offsets */
+  fprintf (file, "        <DataArray type=\"%s\" Name=\"offsets\""
+           " format=\"%s\">\n", "Int32", "ascii");
+  fprintf (file, "         ");
+  for (itz = 1, skz = 1; itz <= num_tets; itz++, skz++) {
+    fprintf (file, " %lld", (long long) (4 * itz));
+    if (!(skz % 8) && itz != num_tets)
+      fprintf (file, "\n         ");
+  }
+  fprintf (file, "\n");
+  fprintf (file, "        </DataArray>\n");
+
+  /* write cell types */
+  fprintf (file, "        <DataArray type=\"UInt8\" Name=\"types\""
+           " format=\"%s\">\n", "ascii");
+  fprintf (file, "         ");
+  for (itz = 0, skz = 1; itz < num_tets; itz++, skz++) {
+    fprintf (file, " %d", 10);  /* 10 denotes a tetrahedron in vtk */
+    if (!(skz % 20) && itz != (num_tets - 1))
+      fprintf (file, "\n         ");
+  }
+  fprintf (file, "\n");
+  fprintf (file, "        </DataArray>\n");
+  fprintf (file, "      </Cells>\n");
+
+  /* write cell mpirank */
+  fprintf (file, "      <CellData Scalars=\"mpirank,interpolation\">\n");
+  fprintf (file,
+           "        <DataArray type=\"%s\" Name=\"mpirank\""
+           " format=\"%s\">\n", "Int32", "ascii");
+  fprintf (file, "         ");
+  for (itz = 0, skz = 1; itz < num_tets; itz++, skz++) {
+    fprintf (file, " %d", g->glorank);
+    if (!(skz % 20) && itz != (num_tets - 1))
+      fprintf (file, "\n         ");
+  }
+  fprintf (file, "\n");
+  fprintf (file, "        </DataArray>\n");
+
+  /* write cell interpolation */
+  fprintf (file, "        <DataArray type=\"%s\" Name=\"interpolation\""
+           " format=\"%s\">\n", "Float32", "ascii");
+  fprintf (file, "         ");
+  for (itz = 0, skz = 1; itz < num_tets; itz++, skz++) {
+    sp = (simple_point_t *) sc_array_index (g->queries, itz);
+    fprintf (file, " %f", sp->data.myvalue);
+    if (!(skz % 5) && itz != (num_tets - 1))
+      fprintf (file, "\n         ");
+  }
+  fprintf (file, "\n");
+  fprintf (file, "        </DataArray>\n");
+  fprintf (file, "      </CellData>\n");
+
+  /* write footer */
+  fprintf (file, "    </Piece>\n");
+  fprintf (file, "  </UnstructuredGrid>\n");
+  fprintf (file, "</VTKFile>\n");
+
+  fclose (file);
+}
+
+/* Write a .pvtu file including the local .vtu files from all processes. */
+static void
+tets_write_tets_pvtu (global_t *g)
+{
+  FILE               *file;
+  char                file_name[BUFSIZ];
+  int                 ir;
+
+  /* determine file name from role and mesh id */
+  snprintf (file_name, BUFSIZ, "p8est_consumer.pvtu");
+  file = fopen (file_name, "wb");
+
+  /* write header */
+  fprintf (file, "<?xml version=\"1.0\"?>\n");
+  fprintf (file, "<VTKFile type=\"PUnstructuredGrid\" version=\"0.1\"");
+  fprintf (file, " byte_order=\"LittleEndian\">\n");
+  fprintf (file, "  <PUnstructuredGrid GhostLevel=\"0\">\n");
+  fprintf (file, "    <PPoints>\n");
+  fprintf (file, "      <PDataArray type=\"Float32\" Name=\"Position\"");
+  fprintf (file, " NumberOfComponents=\"3\" format=\"ascii\"/>\n");
+  fprintf (file, "    </PPoints>\n");
+  fprintf (file, "    <PCellData Scalars=\"mpirank,interpolation\">\n");
+  fprintf (file, "      <PDataArray type=\"Int32\" Name=\"mpirank\"");
+  fprintf (file, " format=\"ascii\"/>\n");
+  fprintf (file, "      <PDataArray type=\"Float32\" Name=\"interpolation\"");
+  fprintf (file, " format=\"ascii\"/>\n");
+  fprintf (file, "    </PCellData>\n");
+
+  /* add all ranks as piece */
+  for (ir = 0; ir < g->glosize; ir++) {
+    fprintf (file, "    <Piece Source=\"p8est_consumer_%04d.vtu\"/>\n", ir);
+  }
+
+  /* write footer and close */
+  fprintf (file, "  </PUnstructuredGrid>\n");
+  fprintf (file, "</VTKFile>\n");
+  fclose (file);
 }
 
 /* Output the results of the last exchange.
@@ -3543,6 +3708,10 @@ tets_output_results (global_t *g, int text, int vtk)
   size_t              plnq;
 
   if (vtk) {
+    /* consumer side vtk output */
+    tets_write_local_tets_to_vtk (g);
+    tets_write_tets_pvtu (g);
+
     /* producer side vtk output */
     /* allocate arrays needed for producer side output */
     plnq = p->pro4est->local_num_quadrants;
