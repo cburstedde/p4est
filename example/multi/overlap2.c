@@ -3454,6 +3454,38 @@ tets_read_scda_file (global_t *g)
 }
 
 static void
+tets_init_producer (global_t *g)
+{
+  producer_t         *p;
+
+  /* set g->p */
+  p = g->p = &g->pro;
+
+  /* setup producer communicator */
+  p->procomm = p->glocomm = g->glocomm;
+  p->prorank = g->glorank;
+
+  /* setup producer geometry */
+  p->progeom = &p->producer_geometry;
+  p->progeom->name = "producer";
+  p->progeom->destroy = (p4est_geometry_destroy_t) 0;
+  p->progeom->X = coordinate_brick_map;
+  p->progeom->user = p->proconn = p4est_connectivity_new_brick (3, 2
+#ifdef P4_TO_P8
+                                                                , 1
+#endif
+                                                                , 0, 0
+#ifdef P4_TO_P8
+                                                                , 0
+#endif
+    );
+
+  /* setup producer mesh */
+  p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, p->pminl, 1,
+                              sizeof (simple_data_t), NULL, NULL);
+}
+
+static void
 tets_query_centers (global_t *g)
 {
   size_t              itz;
@@ -3881,7 +3913,7 @@ apps_reset (global_t *g)
 
 #ifdef P4_TO_P8
 static void
-tets_run (global_t *g)
+tets_init (global_t *g)
 {
   /* read in the tetrahedra from the passed input file */
   tets_read_scda_file (g);
@@ -3889,9 +3921,24 @@ tets_run (global_t *g)
   /* query centroids of tetrahedra */
   tets_query_centers (g);
 
+  /* use the producer_t to define a common p4est producer mesh */
+  tets_init_producer (g);
+}
+
+static void
+tets_run (global_t *g)
+{
+}
+
+static void
+tets_reset (global_t *g)
+{
   /* free tetrahedra array again */
   sc_array_destroy_null (&g->queries);
   sc_array_destroy_null (&g->tets);
+
+  p4est_destroy (g->p->pro4est);
+  p4est_connectivity_destroy (g->p->proconn);
 }
 #endif
 
@@ -4062,7 +4109,14 @@ main (int argc, char **argv)
     else {
       /* run the alternative example with a tetrahedra mesh read from file */
 #ifdef P4_TO_P8
+      /* read in tetrahedra from a file and create a producer brick p4est */
+      tets_init (g);
+
+      /* query tetrahedra centroids, run an exchange and evaluate */
       tets_run (g);
+
+      /* destroy producer mesh and tetrahedra */
+      tets_reset (g);
 #else
       SC_ABORT ("2D triangles files not implemented yet.\n");
 #endif
