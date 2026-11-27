@@ -1781,6 +1781,8 @@ typedef struct global
 {
   /* mesh overset context */
   sc_MPI_Comm         glocomm;
+  int                 glosize;
+  int                 glorank;
   int                 prooffset;
   int                 conoffset;
   producer_t          pro, *p;
@@ -1796,6 +1798,9 @@ typedef struct global
   int                 proprocs;
   int                 conprocs;
   int                 partition_for_loadbalance;
+
+  /* tetrahedral example */
+  const char         *input_file;
 }
 global_t;
 
@@ -3356,12 +3361,11 @@ adaptive_refine_fn (p4est_t *p4est, p4est_topidx_t which_tree,
  * them and performing a simple overlap before evaluating the results. */
 
 static void
-apps_init (global_t *g, sc_MPI_Comm mpicomm)
+apps_init (global_t *g)
 {
   producer_t         *p;
   consumer_t         *c;
   int                 mpiret;
-  int                 glorank, glosize;
   int                 proconn_offset, conconn_offset;
   refine_ctx_t        consumer_refine_context, *cref_ctx =
     &consumer_refine_context;
@@ -3369,21 +3373,14 @@ apps_init (global_t *g, sc_MPI_Comm mpicomm)
     &producer_refine_context;
   coordinate_usr_ctx_t *usr_ctx;
 
-  /* initialization of communicators */
-  g->glocomm = mpicomm;
-  mpiret = sc_MPI_Comm_rank (g->glocomm, &glorank);
-  SC_CHECK_MPI (mpiret);
-  mpiret = sc_MPI_Comm_size (g->glocomm, &glosize);
-  SC_CHECK_MPI (mpiret);
-
   /* assign consumer and producer process roles */
-  if (glorank < g->conprocs) {
+  if (g->glorank < g->conprocs) {
     c = g->c = &g->con;
   }
   else {
     c = g->c = NULL;
   }
-  if (glorank >= glosize - g->proprocs) {
+  if (g->glorank >= g->glosize - g->proprocs) {
     p = g->p = &g->pro;
   }
   else {
@@ -3391,16 +3388,16 @@ apps_init (global_t *g, sc_MPI_Comm mpicomm)
   }
   /* store offset of communicators in glocomm */
   g->conoffset = 0;
-  g->prooffset = glosize - g->proprocs;
+  g->prooffset = g->glosize - g->proprocs;
 
   /* Create consumer and producer communicators. We use g->con.concomm and
    * g->pro.procomm since Comm_split demands a valid address for all processes. */
   mpiret =
     sc_MPI_Comm_split (g->glocomm, (c != NULL) ? 0 : sc_MPI_UNDEFINED,
-                       glorank, &g->con.concomm);
+                       g->glorank, &g->con.concomm);
   mpiret =
     sc_MPI_Comm_split (g->glocomm, (p != NULL) ? 0 : sc_MPI_UNDEFINED,
-                       glorank, &g->pro.procomm);
+                       g->glorank, &g->pro.procomm);
 
   /***************************** PRODUCER ****************************/
 
@@ -3759,6 +3756,11 @@ apps_reset (global_t *g)
   P4EST_FREE (g->usr_ctx);
 }
 
+static void
+tets_run (global_t *g) {
+  P4EST_PRODUCTION ("Got here!\n");
+}
+
 static int
 usagerr (sc_options_t *opt, const char *msg)
 {
@@ -3839,6 +3841,8 @@ main (int argc, char **argv)
                       "Num children at middle of notify comm tree");
   sc_options_add_int (opt, 'h', "notify_nbot", &notify_nbot, 2,
                       "Num children at bottom of notify comm tree");
+  sc_options_add_string (opt, 'F', "file", &g->input_file, NULL,
+                         "Name of the input file");
 
   /* proceed in run-once loop for clean abort */
   ue = 0;
@@ -3887,19 +3891,36 @@ main (int argc, char **argv)
     if (notify_ntop < 2 || notify_nint < 2 || notify_nbot < 2) {
       ue = usagerr (opt, "Notify communication tree levels greater than 1");
     }
+    if (g->input_file != NULL && (g->conprocs != mpisize || g->proprocs != mpisize || g->con.cminl != 0 || g->pro.pminl != 0 || g->example != 0 || g->refinement_method != 0 || g->refinement_maxlevel != 3)) {
+      ue = usagerr (opt, "Tetrahedron example (enabled by file name) uses only parameter subset");
+    }
     if (ue) {
       break;
     }
 
-    /* create, refine and partition a consumer and a producer mesh */
-    apps_init (g, mpicomm);
 
-    /* create query points, run an exchange and evaluate for simple case */
-    apps_run (g);
+    /* initialization of communicators */
+    g->glocomm = mpicomm;
+    mpiret = sc_MPI_Comm_rank (g->glocomm, &g->glorank);
+    SC_CHECK_MPI (mpiret);
+    mpiret = sc_MPI_Comm_size (g->glocomm, &g->glosize);
+    SC_CHECK_MPI (mpiret);
 
-    /* destroy consumer and producer mesh */
-    apps_reset (g);
+    if (g->input_file == NULL) {
+      /* create, refine and partition a consumer and a producer mesh */
+      apps_init (g);
+
+      /* create query points, run an exchange and evaluate for simple case */
+      apps_run (g);
+
+      /* destroy consumer and producer mesh */
+      apps_reset (g);
+    } else {
+      /* run the alternative example with a tetrahedra mesh read from file */
+      tets_run (g);
+    }
   }
+
   while (0);
   if (ue) {
     sc_options_print_usage (p4est_package_id, SC_LP_ERROR, opt, NULL);
