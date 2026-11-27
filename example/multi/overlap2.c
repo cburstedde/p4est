@@ -3361,7 +3361,7 @@ adaptive_refine_fn (p4est_t *p4est, p4est_topidx_t which_tree,
 /* ---------------------------------------------------------------------- */
 /* Functionality to read a consumer tetrahedra mesh from file and use it
  * in an overset. */
-
+#ifdef P4_TO_P8
 /* struct representing a triangle */
 typedef struct tetrahedron
 {
@@ -3451,7 +3451,7 @@ tets_read_scda_file (global_t *g)
   SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
                   "scda_fclose after read failed");
 }
-
+#endif
 /* ---------------------------------------------------------------------- */
 /*                           EXAMPLE APPLICATIONS                         */
 /* ---------------------------------------------------------------------- */
@@ -3854,6 +3854,7 @@ apps_reset (global_t *g)
   P4EST_FREE (g->usr_ctx);
 }
 
+#ifdef P4_TO_P8
 static void
 tets_run (global_t *g)
 {
@@ -3863,6 +3864,7 @@ tets_run (global_t *g)
   /* free tetrahedra array again */
   sc_array_destroy_null (&g->tets);
 }
+#endif
 
 static int
 usagerr (sc_options_t *opt, const char *msg)
@@ -3996,8 +3998,13 @@ main (int argc, char **argv)
     }
     if (g->input_file != NULL
         && (g->conprocs != mpisize || g->proprocs != mpisize
-            || g->con.cminl != 0 || g->pro.pminl != 0 || g->example != 0
-            || g->refinement_method != 0 || g->refinement_maxlevel != 3)) {
+            || g->con.cminl != 1 || g->pro.pminl != 1 ||
+#ifndef P4_TO_P8
+            g->example != 2 || g->refinement_method != 3 ||
+#else
+            g->example != 0 || g->refinement_method != 1 ||
+#endif
+            g->refinement_maxlevel != 5)) {
       ue =
         usagerr (opt,
                  "Tetrahedron example (enabled by file name) uses only parameter subset");
@@ -4025,7 +4032,11 @@ main (int argc, char **argv)
     }
     else {
       /* run the alternative example with a tetrahedra mesh read from file */
+#ifdef P4_TO_P8
       tets_run (g);
+#else
+      SC_ABORT ("2D triangles files not implemented yet.\n");
+#endif
     }
   }
 
