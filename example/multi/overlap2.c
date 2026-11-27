@@ -3457,6 +3457,8 @@ static void
 tets_init_producer (global_t *g)
 {
   producer_t         *p;
+  refine_ctx_t        producer_refine_context, *pref_ctx =
+    &producer_refine_context;
 
   /* set g->p */
   p = g->p = &g->pro;
@@ -3483,7 +3485,17 @@ tets_init_producer (global_t *g)
   /* setup producer mesh */
   p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, p->pminl, 1,
                               sizeof (simple_data_t), NULL, NULL);
+
+  /* refine around a point of interest */
+  memset (pref_ctx, 0, sizeof (refine_ctx_t));
+  pref_ctx->maxlevel = 5;
+  pref_ctx->geom = p->progeom;
+  pref_ctx->geom_radius = 0.1;
+  p->pro4est->user_pointer = pref_ctx;
+  p4est_refine (p->pro4est, 1, refine_geometrical_fn, NULL);
   p->pro4est->user_pointer = p;
+
+  /* partition the refined p4est */
   p4est_partition (p->pro4est, 0, NULL);
 
   /* generate a local set of cell values by interpolating a function */
