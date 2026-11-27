@@ -118,6 +118,7 @@
 #include <sc_notify.h>
 #include <sc_options.h>
 #include <sc_flops.h>
+#include <sc_scda.h>
 #ifndef P4_TO_P8
 #include <p4est_extended.h>
 #include <p4est_search.h>
@@ -1801,6 +1802,7 @@ typedef struct global
 
   /* tetrahedral example */
   const char         *input_file;
+  sc_array_t         *tets;
 }
 global_t;
 
@@ -3355,6 +3357,102 @@ adaptive_refine_fn (p4est_t *p4est, p4est_topidx_t which_tree,
 }
 
 /* ---------------------------------------------------------------------- */
+/*                         TETRAHEDRA APPLICATION                         */
+/* ---------------------------------------------------------------------- */
+/* Functionality to read a consumer tetrahedra mesh from file and use it
+ * in an overset. */
+
+/* struct representing a triangle */
+typedef struct tetrahedron
+{
+  double              coords[12];       /* the coordinates of the four 3D corners */
+}
+tets_t;
+
+/* Read in a set of tetrahedra passed in as a correctly formatted scda file.
+ *
+ * This function reads in tetrahedra from an scda file containing a single array
+ * data section, which contains a set of tetrahedra. Each tetrahedron is encoded
+ * by the 12 doubles necessary to describe its four corners in 3D. The
+ * tetrahedra are read in parallel according to a uniform partition. */
+static void
+tets_read_scda_file (global_t *g)
+{
+  sc_scda_fcontext_t *fc;
+  char                section_type;
+  char                read_user_string[SC_SCDA_USER_STRING_BYTES + 1];
+  size_t              elem_count, elem_size, local_elem_count;
+  sc_array_t         *elem_counts, *data;
+  int                 decode;
+  size_t              len, it;
+  sc_scda_ferror_t    errcode;
+  uint64_t            rank_offset, next_rank_offset;
+  int                 ir;
+  tets_t             *tet;
+
+  /* open the file for reading */
+  fc =
+    sc_scda_fopen_read (g->glocomm, g->input_file, read_user_string, &len,
+                        NULL, &errcode);
+  SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
+                  "sc_scda_fopen_read " "failed");
+  P4EST_GLOBAL_PRODUCTIONF ("Opened file with header \"%s\"\n",
+                            read_user_string);
+
+  /* start reading in triangles */
+  fc =
+    sc_scda_fread_section_header (fc, read_user_string, &len, &section_type,
+                                  &elem_count, &elem_size, &decode, &errcode);
+  SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
+                  "sc_scda_fread_section_header failed for number of meshes");
+  P4EST_ASSERT (section_type == 'A');
+  P4EST_ASSERT (strcmp (read_user_string, "Cells") == 0);
+  P4EST_ASSERT (elem_size == 96);       /* 4 points with 3 double coordinates each */
+
+  /* compute partition of the elements between the processes */
+  elem_counts = sc_array_new_count (sizeof (sc_scda_ulong), g->glosize);
+  sc_array_memset (elem_counts, 0);
+  rank_offset = 0;
+  for (ir = 0; ir < g->glosize; ir++) {
+    next_rank_offset =
+      p4est_partition_cut_uint64 ((uint64_t) elem_count, ir + 1, g->glosize);
+    *((sc_scda_ulong *) sc_array_index_int (elem_counts, ir))
+      = (sc_scda_ulong) next_rank_offset - rank_offset;
+    rank_offset = next_rank_offset;
+  }
+  local_elem_count = *(size_t *) sc_array_index_int (elem_counts, g->glorank);
+
+  /* read data from file */
+  data = sc_array_new_count (elem_size, local_elem_count);
+  fc =
+    sc_scda_fread_array_data (fc, data, elem_counts, elem_size, 0, &errcode);
+  SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
+                  "sc_scda_fread_array_data failed for triangles");
+
+  /* convert the data to an array of triangles */
+  g->tets = sc_array_new_count (sizeof (tets_t), local_elem_count);
+  for (it = 0; it < g->tets->elem_count; it++) {
+    tet = (tets_t *) sc_array_index (g->tets, it);
+    memcpy (tet->coords, sc_array_index (data, it), 12 * sizeof (double));
+  }
+  P4EST_GLOBAL_PRODUCTIONF
+    ("Read in %ld tetrahedra in parallel from file %s\n",
+     elem_count, g->input_file);
+  P4EST_INFOF
+    ("After reading in file we have %ld tetrahedra (responsible for %ld)\n",
+     g->tets->elem_count, g->tets->elem_count);
+
+  /* cleanup */
+  sc_array_destroy (data);
+  sc_array_destroy (elem_counts);
+
+  /* close the file */
+  sc_scda_fclose (fc, &errcode);
+  SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
+                  "scda_fclose after read failed");
+}
+
+/* ---------------------------------------------------------------------- */
 /*                           EXAMPLE APPLICATIONS                         */
 /* ---------------------------------------------------------------------- */
 /* General example workflow creating a consumer and a producer mesh, refining
@@ -3757,8 +3855,13 @@ apps_reset (global_t *g)
 }
 
 static void
-tets_run (global_t *g) {
-  P4EST_PRODUCTION ("Got here!\n");
+tets_run (global_t *g)
+{
+  /* read in the tetrahedra from the passed input file */
+  tets_read_scda_file (g);
+
+  /* free tetrahedra array again */
+  sc_array_destroy_null (&g->tets);
 }
 
 static int
@@ -3891,13 +3994,17 @@ main (int argc, char **argv)
     if (notify_ntop < 2 || notify_nint < 2 || notify_nbot < 2) {
       ue = usagerr (opt, "Notify communication tree levels greater than 1");
     }
-    if (g->input_file != NULL && (g->conprocs != mpisize || g->proprocs != mpisize || g->con.cminl != 0 || g->pro.pminl != 0 || g->example != 0 || g->refinement_method != 0 || g->refinement_maxlevel != 3)) {
-      ue = usagerr (opt, "Tetrahedron example (enabled by file name) uses only parameter subset");
+    if (g->input_file != NULL
+        && (g->conprocs != mpisize || g->proprocs != mpisize
+            || g->con.cminl != 0 || g->pro.pminl != 0 || g->example != 0
+            || g->refinement_method != 0 || g->refinement_maxlevel != 3)) {
+      ue =
+        usagerr (opt,
+                 "Tetrahedron example (enabled by file name) uses only parameter subset");
     }
     if (ue) {
       break;
     }
-
 
     /* initialization of communicators */
     g->glocomm = mpicomm;
@@ -3915,7 +4022,8 @@ main (int argc, char **argv)
 
       /* destroy consumer and producer mesh */
       apps_reset (g);
-    } else {
+    }
+    else {
       /* run the alternative example with a tetrahedra mesh read from file */
       tets_run (g);
     }
