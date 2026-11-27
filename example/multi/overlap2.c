@@ -3362,7 +3362,7 @@ adaptive_refine_fn (p4est_t *p4est, p4est_topidx_t which_tree,
 /* ---------------------------------------------------------------------- */
 /* Functionality to read a consumer tetrahedra mesh from file and use it
  * in an overset. */
-#ifdef P4_TO_P8
+
 /* struct representing a triangle */
 typedef struct tetrahedron
 {
@@ -3483,6 +3483,16 @@ tets_init_producer (global_t *g)
   /* setup producer mesh */
   p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, p->pminl, 1,
                               sizeof (simple_data_t), NULL, NULL);
+  p->pro4est->user_pointer = p;
+  p4est_partition (p->pro4est, 0, NULL);
+
+  /* generate a local set of cell values by interpolating a function */
+  p->lquad_idx = 0;
+  p4est_iterate (p->pro4est, NULL, p, simple_producer_init_quadrants_fn, NULL
+#ifdef P4_TO_P8
+                 , NULL
+#endif
+                 , NULL);
 }
 
 static void
@@ -3508,7 +3518,40 @@ tets_query_centers (global_t *g)
   }
 }
 
+/* Output the results of the last exchange.
+ * If text is true, iterates over all query points in g->c->query_xyz and prints
+ * their data in a convenient format.
+ * If vtk is true, vtk output of the consumer mesh (including interpolated data)
+ * and the producer mesh (including quadrant user_data) is created.
+ * Currently only works for one query point per quadrant. */
+static void
+tets_output_results (global_t *g, int text, int vtk)
+{
+  producer_t         *p = g->p;
+  size_t              plnq;
+
+  if (vtk) {
+    /* producer side vtk output */
+    /* allocate arrays needed for producer side output */
+    plnq = p->pro4est->local_num_quadrants;
+    p->interpolation_data = sc_array_new_count (sizeof (double), plnq);
+
+    /* extract producer data from p4est */
+    p->lquad_idx = 0;
+    p4est_iterate (p->pro4est, NULL, p, simple_producer_extract_vtk_fn,
+#ifdef P4_TO_P8
+                   NULL,
 #endif
+                   NULL, NULL);
+
+    /* write vtk output files */
+    simple_producer_write_vtk (p);
+
+    /* destroy vtk specific arrays */
+    sc_array_destroy (p->interpolation_data);
+  }
+}
+
 /* ---------------------------------------------------------------------- */
 /*                           EXAMPLE APPLICATIONS                         */
 /* ---------------------------------------------------------------------- */
@@ -3928,6 +3971,7 @@ tets_init (global_t *g)
 static void
 tets_run (global_t *g)
 {
+  tets_output_results (g, g->output_text, g->output_vtk);
 }
 
 static void
