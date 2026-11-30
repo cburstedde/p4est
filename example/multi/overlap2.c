@@ -1804,6 +1804,9 @@ typedef struct global
   const char         *input_file;
   sc_array_t         *tets;
   sc_array_t         *queries;
+  double              aabb[6];
+  int                 nbricks[3];
+  p4est_connectivity_t *proconn;
 }
 global_t;
 
@@ -2110,6 +2113,34 @@ coordinate_brick_invmap (p4est_connectivity_t *conn,
   cp->inv[0] = abc[0] / 0.7 + 1.5 - vert[0];
   cp->inv[1] = abc[1] / 0.6 + 1.0 - vert[1];
   cp->inv[2] = abc[2] / 0.5 + 0.5 - vert[2];
+}
+
+static void
+coordinate_scaled_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
+                             const double abc[3], double xyz[3])
+{
+  global_t           *g;
+  double             *vert;
+  p4est_topidx_t      vind;
+  double              lengths[3];
+
+  P4EST_ASSERT (geom != NULL);
+  P4EST_ASSERT (geom->X == coordinate_scaled_brick_map);
+  g = (global_t *) geom->user;
+  P4EST_ASSERT (g->proconn != NULL && g->proconn->vertices != NULL);
+  vind = g->proconn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
+  vert = &g->proconn->vertices[3 * vind + 0];
+
+  /* scale brick to bounding box */
+  lengths[0] = g->aabb[1] - g->aabb[0];
+  lengths[1] = g->aabb[3] - g->aabb[2];
+  lengths[2] = g->aabb[5] - g->aabb[4];
+  xyz[0] = g->aabb[0] - 0.25 * lengths[0] +
+    (vert[0] + abc[0]) / g->nbricks[0] * lengths[0] * 1.5;
+  xyz[1] = g->aabb[2] - 0.25 * lengths[1] +
+    (vert[1] + abc[1]) / g->nbricks[1] * lengths[1] * 1.5;
+  xyz[2] = g->aabb[4] + 0.25 * lengths[2] +
+    (vert[2] + abc[2]) / g->nbricks[2] * lengths[2] * 0.5;
 }
 
 static void
@@ -3459,6 +3490,7 @@ tets_init_producer (global_t *g)
   producer_t         *p;
   refine_ctx_t        producer_refine_context, *pref_ctx =
     &producer_refine_context;
+  double              lengths[3], min_length;
 
   /* set g->p */
   p = g->p = &g->pro;
@@ -3467,18 +3499,32 @@ tets_init_producer (global_t *g)
   p->procomm = p->glocomm = g->glocomm;
   p->prorank = g->glorank;
 
+  /* compute number of bricks required for approximately square quadrants.
+   * We will scale the brick such that it has 1.5 times the extent of the
+   * tetrahedra mesh in x and y direction and 0.5 times the extent in
+   * z direction. */
+  lengths[0] = (g->aabb[1] - g->aabb[0]) * 1.5;
+  lengths[1] = (g->aabb[3] - g->aabb[2]) * 1.5;
+  lengths[2] = (g->aabb[5] - g->aabb[4]) / 2.;
+  min_length = SC_MIN (lengths[0], SC_MIN (lengths[1], lengths[2]));
+  g->nbricks[0] = roundf (lengths[0] / min_length);
+  g->nbricks[1] = roundf (lengths[1] / min_length);
+  g->nbricks[2] = roundf (lengths[2] / min_length);
+
   /* setup producer geometry */
   p->progeom = &p->producer_geometry;
   p->progeom->name = "producer";
   p->progeom->destroy = (p4est_geometry_destroy_t) 0;
-  p->progeom->X = coordinate_brick_map;
-  p->progeom->user = p->proconn = p4est_connectivity_new_brick (3, 2
+  p->progeom->X = coordinate_scaled_brick_map;
+  p->progeom->user = g;
+  g->proconn = p->proconn = p4est_connectivity_new_brick (g->nbricks[0],
+                                                          g->nbricks[1]
 #ifdef P4_TO_P8
-                                                                , 1
+                                                          , g->nbricks[2]
 #endif
-                                                                , 0, 0
+                                                          , 0, 0
 #ifdef P4_TO_P8
-                                                                , 0
+                                                          , 0
 #endif
     );
 
@@ -3532,7 +3578,7 @@ tets_query_centers (global_t *g)
 }
 
 static void
-tets_compute_aabb (global_t *g, double *aabb)
+tets_compute_aabb (global_t *g)
 {
   size_t              itz;
   tets_t             *tet;
@@ -3559,11 +3605,12 @@ tets_compute_aabb (global_t *g, double *aabb)
 
   /* compute the global aabb on all processes */
   mpiret =
-    sc_MPI_Allreduce (laabb, aabb, 6, sc_MPI_DOUBLE, sc_MPI_MAX, g->glocomm);
+    sc_MPI_Allreduce (laabb, g->aabb, 6, sc_MPI_DOUBLE, sc_MPI_MAX,
+                      g->glocomm);
   SC_CHECK_MPI (mpiret);
-  aabb[0] = -aabb[0];
-  aabb[2] = -aabb[2];
-  aabb[4] = -aabb[4];
+  g->aabb[0] = -g->aabb[0];
+  g->aabb[2] = -g->aabb[2];
+  g->aabb[4] = -g->aabb[4];
 }
 
 /* Print the coordinates of a tetrahedron to a given file. */
@@ -4174,8 +4221,6 @@ apps_reset (global_t *g)
 static void
 tets_init (global_t *g)
 {
-  double              aabb[6];
-
   /* read in the tetrahedra from the passed input file */
   tets_read_scda_file (g);
 
@@ -4184,7 +4229,7 @@ tets_init (global_t *g)
 
   /* compute the axis-alinged bounding box of all tetrahedra to adapt the
    * size of the producer p4est accordingly */
-  tets_compute_aabb (g, aabb);
+  tets_compute_aabb (g);
 
   /* use the producer_t to define a common p4est producer mesh */
   tets_init_producer (g);
