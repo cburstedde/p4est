@@ -3531,6 +3531,41 @@ tets_query_centers (global_t *g)
   }
 }
 
+static void
+tets_compute_aabb (global_t *g, double *aabb)
+{
+  size_t              itz;
+  tets_t             *tet;
+  int                 id, ic;
+  double              laabb[6];
+  int                 mpiret;
+
+  /* init aabb */
+  laabb[0] = laabb[2] = laabb[4] = DBL_MIN;
+  laabb[1] = laabb[3] = laabb[5] = DBL_MIN;
+
+  for (itz = 0; itz < g->tets->elem_count; itz++) {
+    tet = (tets_t *) sc_array_index (g->tets, itz);
+    /* check for each corner coordinate if it affects the bounding box */
+    for (ic = 0; ic < 4; ic++) {
+      for (id = 0; id < 3; id++) {
+        /* for the upcoming allreduce we compute -laabb as a maximum */
+        laabb[2 * id] = SC_MAX (laabb[2 * id], -tet->coords[ic * 3 + id]);
+        laabb[2 * id + 1] =
+          SC_MAX (laabb[2 * id + 1], tet->coords[ic * 3 + id]);
+      }
+    }
+  }
+
+  /* compute the global aabb on all processes */
+  mpiret =
+    sc_MPI_Allreduce (laabb, aabb, 6, sc_MPI_DOUBLE, sc_MPI_MAX, g->glocomm);
+  SC_CHECK_MPI (mpiret);
+  aabb[0] = -aabb[0];
+  aabb[2] = -aabb[2];
+  aabb[4] = -aabb[4];
+}
+
 /* Print the coordinates of a tetrahedron to a given file. */
 static void
 tets_print_tet (FILE *file, tets_t *tet)
@@ -4139,11 +4174,17 @@ apps_reset (global_t *g)
 static void
 tets_init (global_t *g)
 {
+  double              aabb[6];
+
   /* read in the tetrahedra from the passed input file */
   tets_read_scda_file (g);
 
   /* query centroids of tetrahedra */
   tets_query_centers (g);
+
+  /* compute the axis-alinged bounding box of all tetrahedra to adapt the
+   * size of the producer p4est accordingly */
+  tets_compute_aabb (g, aabb);
 
   /* use the producer_t to define a common p4est producer mesh */
   tets_init_producer (g);
