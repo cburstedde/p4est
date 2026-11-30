@@ -3677,11 +3677,13 @@ tets_query_centers (global_t *g)
   tets_t             *tet;
   simple_point_t     *sp;
   int                 i;
+  p4est_locidx_t      lquad_idx;
 
   g->queries =
     sc_array_new_count (sizeof (simple_point_t), g->tets->elem_count);
 
   /* query the tetrahedra centroids */
+  lquad_idx = 0;
   for (itz = 0; itz < g->tets->elem_count; itz++) {
     sp = (simple_point_t *) sc_array_index (g->queries, itz);
     tet = (tets_t *) sc_array_index (g->tets, itz);
@@ -3690,7 +3692,10 @@ tets_query_centers (global_t *g)
         (tet->coords[i] + tet->coords[3 + i] + tet->coords[6 + i] +
          tet->coords[9 + i]) / 4.;
     }
-    sp->data.myvalue = 1.;      /* just for testing */
+    sp->cp.lnum = lquad_idx++;
+    sp->cp.which_tree = -1;
+    sp->data.myvalue = 0.;
+    sp->data.isset = 0;
   }
 }
 
@@ -3728,6 +3733,29 @@ tets_compute_aabb (global_t *g)
   g->aabb[0] = -g->aabb[0];
   g->aabb[2] = -g->aabb[2];
   g->aabb[4] = -g->aabb[4];
+}
+
+static void
+tets_exchange (global_t *g)
+{
+  coordinate_usr_ctx_t *usr_ctx;
+
+  P4EST_ASSERT (g != NULL);
+  P4EST_ASSERT (g->p->pro4est != NULL);
+  P4EST_ASSERT (g->queries != NULL);
+
+  /* initialize usr_ctx */
+  g->usr_ctx = usr_ctx = P4EST_ALLOC (coordinate_usr_ctx_t, 1);
+  usr_ctx->conn = g->p->proconn;
+  usr_ctx->invmap = coordinate_scaled_brick_invmap;
+  usr_ctx->user = g;
+
+  /* perform exchange */
+  overlap_exchange (g->p->pro4est, g->queries, g->glocomm, g->glocomm, 0, 0,
+                    simple_intersect_fn, simple_interpolate_fn, usr_ctx);
+
+  /* cleanup */
+  P4EST_FREE (usr_ctx);
 }
 
 /* Print the coordinates of a tetrahedron to a given file. */
@@ -4342,9 +4370,6 @@ tets_init (global_t *g)
   /* read in the tetrahedra from the passed input file */
   tets_read_scda_file (g);
 
-  /* query centroids of tetrahedra */
-  tets_query_centers (g);
-
   /* compute the axis-alinged bounding box of all tetrahedra to adapt the
    * size of the producer p4est accordingly */
   tets_compute_aabb (g);
@@ -4356,6 +4381,13 @@ tets_init (global_t *g)
 static void
 tets_run (global_t *g)
 {
+  /* query centroids of tetrahedra */
+  tets_query_centers (g);
+
+  /* perform an exchange between the tetrahedra mesh and the producer forest */
+  tets_exchange (g);
+
+  /* output the results to vtk */
   tets_output_results (g, g->output_text, g->output_vtk);
 }
 
