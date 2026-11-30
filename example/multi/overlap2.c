@@ -3563,9 +3563,9 @@ tets_evaluate (double pxyz[3], global_t *g)
 
   P4EST_ASSERT (pxyz != NULL);
 
-  r[0] = (pxyz[0] - g->aabb[0]) / lengths[0] - 0.3;
-  r[1] = (pxyz[1] - g->aabb[2]) / lengths[1] - 0.4;
-  r[2] = (pxyz[2] - g->aabb[4]) / lengths[2] - 0.5;
+  r[0] = (pxyz[0] - g->aabb[0]) * 2. / lengths[0] - 0.6;
+  r[1] = (pxyz[1] - g->aabb[2]) * 2. / lengths[1] - 0.8;
+  r[2] = (pxyz[2] - g->aabb[4]) * 2. / lengths[2] - 1;
   return
     .1 + .9 * exp (-0.5 * (SC_SQR (r[0]) + SC_SQR (r[1]) + SC_SQR (r[2])));
 }
