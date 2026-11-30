@@ -1831,12 +1831,14 @@ coordinate_point_t;
 
 typedef void        (*coordinate_invmap_t) (p4est_connectivity_t *conn,
                                             p4est_topidx_t which_tree,
-                                            coordinate_point_t * cp);
+                                            coordinate_point_t * cp,
+                                            void *user);
 
 typedef struct coordinate_user_context
 {
   coordinate_invmap_t invmap;
   p4est_connectivity_t *conn;
+  void               *user;
 }
 coordinate_usr_ctx_t;
 
@@ -1848,7 +1850,7 @@ coordinate_usr_ctx_t;
 static void
 coordinate_cube_invmap (p4est_connectivity_t *conn,
                         p4est_topidx_t which_tree, const double xyz[3],
-                        double abc[3]);
+                        double abc[3], void *user);
 
 #endif /* P4EST_ENABLE_DEBUG */
 
@@ -1894,7 +1896,7 @@ coordinate_cube_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
   /* verify inverse mapping */
   memset (cp, -1, sizeof (coordinate_point_t));
   memcpy (cp->xyz, xyz, 3 * sizeof (double));
-  coordinate_cube_invmap (conn, which_tree, cp);
+  coordinate_cube_invmap (conn, which_tree, cp, NULL);
   P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
                 fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
                 fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
@@ -1903,13 +1905,15 @@ coordinate_cube_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 
 static void
 coordinate_cube_invmap (p4est_connectivity_t *conn,
-                        p4est_topidx_t which_tree, coordinate_point_t *cp)
+                        p4est_topidx_t which_tree, coordinate_point_t *cp,
+                        void *user)
 {
   double              a, co, si;
   double              abc[3];
   double             *vert;
   p4est_topidx_t      vind;
 
+  P4EST_ASSERT (user = NULL);
   P4EST_ASSERT (conn != NULL && conn->vertices != NULL);
   P4EST_ASSERT (0 <= which_tree && which_tree < conn->num_trees);
   vind = conn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
@@ -1934,7 +1938,7 @@ coordinate_cube_invmap (p4est_connectivity_t *conn,
 static void
 coordinate_curved_invmap
   (p4est_connectivity_t *conn, p4est_topidx_t which_tree,
-   coordinate_point_t *cp);
+   coordinate_point_t *cp, void *user);
 
 static int          nbricks[12] = {
 #ifdef P4_TO_P8
@@ -1987,7 +1991,7 @@ coordinate_curved_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 #ifdef P4EST_ENABLE_DEBUG
   memset (cp, -1, sizeof (coordinate_point_t));
   memcpy (cp->xyz, xyz, 3 * sizeof (double));
-  coordinate_curved_invmap (conn, which_tree, cp);
+  coordinate_curved_invmap (conn, which_tree, cp, NULL);
   P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
                 fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
                 fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
@@ -1996,11 +2000,14 @@ coordinate_curved_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 
 static void
 coordinate_curved_invmap (p4est_connectivity_t *conn,
-                          p4est_topidx_t which_tree, coordinate_point_t *cp)
+                          p4est_topidx_t which_tree, coordinate_point_t *cp,
+                          void *user)
 {
   double             *vert;
   double              abc[3];
   p4est_topidx_t      vind;
+
+  P4EST_ASSERT (user == NULL);
 
   abc[0] = cp->xyz[0];
   abc[1] = cp->xyz[1];
@@ -2034,7 +2041,7 @@ coordinate_curved_invmap (p4est_connectivity_t *conn,
 static void
 coordinate_brick_invmap
   (p4est_connectivity_t *conn, p4est_topidx_t which_tree,
-   coordinate_point_t *cp);
+   coordinate_point_t *cp, void *user);
 
 static void
 coordinate_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
@@ -2075,7 +2082,7 @@ coordinate_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 #ifdef P4EST_ENABLE_DEBUG
   memset (cp, -1, sizeof (coordinate_point_t));
   memcpy (cp->xyz, xyz, 3 * sizeof (double));
-  coordinate_brick_invmap (conn, which_tree, cp);
+  coordinate_brick_invmap (conn, which_tree, cp, NULL);
   P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
                 fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
                 fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
@@ -2084,13 +2091,15 @@ coordinate_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 
 static void
 coordinate_brick_invmap (p4est_connectivity_t *conn,
-                         p4est_topidx_t which_tree, coordinate_point_t *cp)
+                         p4est_topidx_t which_tree, coordinate_point_t *cp,
+                         void *user)
 {
   double              a, co, si, x;
   double              abc[3];
   double             *vert;
   p4est_topidx_t      vind;
 
+  P4EST_ASSERT (user == NULL);
   P4EST_ASSERT (conn != NULL && conn->vertices != NULL);
   P4EST_ASSERT (0 <= which_tree && which_tree < conn->num_trees);
   vind = conn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
@@ -2146,7 +2155,7 @@ coordinate_scaled_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 static void
 coordinate_producer_unit_invmap
   (p4est_connectivity_t *conn, p4est_topidx_t which_tree,
-   coordinate_point_t *cp);
+   coordinate_point_t *cp, void *user);
 
 static void
 coordinate_producer_unit_map (p4est_geometry_t *geom,
@@ -2176,7 +2185,7 @@ coordinate_producer_unit_map (p4est_geometry_t *geom,
 #ifdef P4EST_ENABLE_DEBUG
   memset (cp, -1, sizeof (coordinate_point_t));
   memcpy (cp->xyz, xyz, 3 * sizeof (double));
-  coordinate_producer_unit_invmap (conn, which_tree, cp);
+  coordinate_producer_unit_invmap (conn, which_tree, cp, NULL);
   P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
                 fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
                 fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
@@ -2186,11 +2195,12 @@ coordinate_producer_unit_map (p4est_geometry_t *geom,
 static void
 coordinate_producer_unit_invmap (p4est_connectivity_t *conn,
                                  p4est_topidx_t which_tree,
-                                 coordinate_point_t *cp)
+                                 coordinate_point_t *cp, void *user)
 {
   double             *vert;
   p4est_topidx_t      vind;
 
+  P4EST_ASSERT (user == NULL);
   P4EST_ASSERT (conn != NULL && conn->vertices != NULL);
   P4EST_ASSERT (0 <= which_tree && which_tree < conn->num_trees);
   vind = conn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
@@ -2251,7 +2261,7 @@ coordinate_intersect_fn (p4est_t *p4est, p4est_topidx_t which_tree,
   /* transform point back to producer reference */
   if (cp->which_tree != which_tree) {
     /* we enter a new tree in the search and have a new inverse mapping */
-    usr_ctx->invmap (usr_ctx->conn, which_tree, cp);
+    usr_ctx->invmap (usr_ctx->conn, which_tree, cp, usr_ctx->user);
     cp->which_tree = which_tree;
   }
 
@@ -3989,6 +3999,7 @@ apps_init (global_t *g)
   else {
     usr_ctx->invmap = coordinate_producer_unit_invmap;
   }
+  usr_ctx->user = NULL;         /* only used in tet example */
 
   /**************************** REFINEMENT ***************************/
   /* initialize consumer and producer refinement context */
