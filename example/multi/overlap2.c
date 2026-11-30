@@ -3550,6 +3550,48 @@ tets_read_scda_file (global_t *g)
                   "scda_fclose after read failed");
 }
 
+/* we define this function outside of the refinement section as it can only be
+ * applied for the tetrahedra example */
+static int
+tets_refine_geometrical_fn (p4est_t *p4est, p4est_topidx_t which_tree,
+                            p4est_quadrant_t *quadrant)
+{
+  global_t           *g;
+  double              qxyz[3];
+  double              phys[3] = { 0, 0, 0 };
+  double              dist;
+  double              lengths[3];
+
+  P4EST_ASSERT (p4est != NULL);
+  P4EST_ASSERT (p4est->user_pointer != NULL);
+  g = (global_t *) p4est->user_pointer;
+
+  /* transform producer quadrant center to physical using map */
+  coordinate_get_quadrant_center (quadrant, qxyz);
+  g->p->progeom->X (g->p->progeom, which_tree, qxyz, phys);
+
+  /* compute bounding box lengths */
+  lengths[0] = g->aabb[1] - g->aabb[0];
+  lengths[1] = g->aabb[3] - g->aabb[2];
+  lengths[2] = g->aabb[5] - g->aabb[4];
+
+  /* compute scaled distance from point of interest */
+  phys[0] = (phys[0] - g->aabb[0]) * 2. / lengths[0] - 0.6;
+  phys[1] = (phys[1] - g->aabb[2]) * 2. / lengths[1] - 0.8;
+  phys[2] = (phys[2] - g->aabb[4]) * 2. / lengths[2] - 1;
+
+  dist = sqrt (phys[0] * phys[0] + phys[1] * phys[1] + phys[2] * phys[2]);
+
+  P4EST_PRODUCTIONF ("Got here with %f.\n", dist);
+
+  /* refine quadrants that are close enough to point of interest */
+  if (quadrant->level < 7 - floor (dist / 0.1)) {
+    return 1;
+  }
+
+  return 0;
+}
+
 static double
 tets_evaluate (double pxyz[3], global_t *g)
 {
@@ -3645,22 +3687,18 @@ tets_init_producer (global_t *g)
     );
 
   /* setup producer mesh */
-  p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, p->pminl, 1,
+  p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, 3, 1,
                               sizeof (simple_data_t), NULL, NULL);
 
   /* refine around a point of interest */
   memset (pref_ctx, 0, sizeof (refine_ctx_t));
-  pref_ctx->maxlevel = 5;
-  pref_ctx->geom = p->progeom;
-  pref_ctx->geom_radius = 0.1;
-  p->pro4est->user_pointer = pref_ctx;
-  p4est_refine (p->pro4est, 1, refine_geometrical_fn, NULL);
+  p->pro4est->user_pointer = g;
+  p4est_refine (p->pro4est, 1, tets_refine_geometrical_fn, NULL);
 
   /* partition the refined p4est */
   p4est_partition (p->pro4est, 0, NULL);
 
   /* generate a local set of cell values by interpolating a function */
-  p->pro4est->user_pointer = g;
   p->lquad_idx = 0;
   p4est_iterate (p->pro4est, NULL, g, tets_producer_init_quadrants_fn, NULL
 #ifdef P4_TO_P8
