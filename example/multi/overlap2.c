@@ -3550,6 +3550,56 @@ tets_read_scda_file (global_t *g)
                   "scda_fclose after read failed");
 }
 
+static double
+tets_evaluate (double pxyz[3], global_t *g)
+{
+  double              r[3];
+  double              lengths[3];
+
+  /* compute bounding box lengths */
+  lengths[0] = g->aabb[1] - g->aabb[0];
+  lengths[1] = g->aabb[3] - g->aabb[2];
+  lengths[2] = g->aabb[5] - g->aabb[4];
+
+  P4EST_ASSERT (pxyz != NULL);
+
+  r[0] = (pxyz[0] - g->aabb[0]) / lengths[0] - 0.3;
+  r[1] = (pxyz[1] - g->aabb[2]) / lengths[1] - 0.4;
+  r[2] = (pxyz[2] - g->aabb[4]) / lengths[2] - 0.5;
+  return
+    .1 + .9 * exp (-0.5 * (SC_SQR (r[0]) + SC_SQR (r[1]) + SC_SQR (r[2])));
+}
+
+static void
+tets_producer_init_quadrants_fn (p4est_iter_volume_info_t *info,
+                                 void *user_data)
+{
+  p4est_quadrant_t   *q;
+  simple_data_t      *d;
+  global_t           *g;
+  double              qxyz[3], phys[3];
+
+  P4EST_ASSERT (info != NULL && info->p4est != NULL);
+
+  g = (global_t *) info->p4est->user_pointer;
+  P4EST_ASSERT (info->quad != NULL);
+  q = info->quad;
+  d = (simple_data_t *) q->p.user_data;
+  P4EST_ASSERT (d != NULL);
+
+  /* transform consumer quadrant center to physical using map */
+  coordinate_get_quadrant_center (q, qxyz);
+  g->p->progeom->X (g->p->progeom, info->treeid, qxyz, phys);
+
+  /* interpolate prescribed field at that point */
+  d->myvalue = tets_evaluate (phys, g);
+  d->isset = 1;
+
+  P4EST_LDEBUGF ("Producer input tree %d level %d quad %g %g %g\n",
+                 (int) info->treeid, q->level, qxyz[0], qxyz[1], qxyz[2]);
+  P4EST_LDEBUGF ("Producer compute %g %g %g\n", phys[0], phys[1], phys[2]);
+}
+
 static void
 tets_init_producer (global_t *g)
 {
@@ -3605,18 +3655,19 @@ tets_init_producer (global_t *g)
   pref_ctx->geom_radius = 0.1;
   p->pro4est->user_pointer = pref_ctx;
   p4est_refine (p->pro4est, 1, refine_geometrical_fn, NULL);
-  p->pro4est->user_pointer = p;
 
   /* partition the refined p4est */
   p4est_partition (p->pro4est, 0, NULL);
 
   /* generate a local set of cell values by interpolating a function */
+  p->pro4est->user_pointer = g;
   p->lquad_idx = 0;
-  p4est_iterate (p->pro4est, NULL, p, simple_producer_init_quadrants_fn, NULL
+  p4est_iterate (p->pro4est, NULL, g, tets_producer_init_quadrants_fn, NULL
 #ifdef P4_TO_P8
                  , NULL
 #endif
                  , NULL);
+  p->pro4est->user_pointer = p;
 }
 
 static void
