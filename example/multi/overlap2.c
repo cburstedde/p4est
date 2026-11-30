@@ -2125,10 +2125,19 @@ coordinate_brick_invmap (p4est_connectivity_t *conn,
 }
 
 static void
-coordinate_scaled_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
-                             const double abc[3], double xyz[3])
+coordinate_scaled_brick_invmap
+  (p4est_connectivity_t *conn, p4est_topidx_t which_tree,
+   coordinate_point_t *cp, void *user);
+
+static void
+coordinate_scaled_brick_map (p4est_geometry_t *geom,
+                             p4est_topidx_t which_tree, const double abc[3],
+                             double xyz[3])
 {
   global_t           *g;
+#ifdef P4EST_ENABLE_DEBUG
+  coordinate_point_t  coordinate_point, *cp = &coordinate_point;
+#endif
   double             *vert;
   p4est_topidx_t      vind;
   double              lengths[3];
@@ -2150,6 +2159,53 @@ coordinate_scaled_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
     (vert[1] + abc[1]) / g->nbricks[1] * lengths[1] * 1.5;
   xyz[2] = g->aabb[4] + 0.25 * lengths[2] +
     (vert[2] + abc[2]) / g->nbricks[2] * lengths[2] * 0.5;
+
+#ifdef P4EST_ENABLE_DEBUG
+  /* test inverse mapping for consistency */
+  memset (cp, -1, sizeof (coordinate_point_t));
+  memcpy (cp->xyz, xyz, 3 * sizeof (double));
+  coordinate_scaled_brick_invmap (g->proconn, which_tree, cp, g);
+  P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
+                fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
+                fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
+#endif
+}
+
+static void
+coordinate_scaled_brick_invmap (p4est_connectivity_t *conn,
+                                p4est_topidx_t which_tree,
+                                coordinate_point_t *cp, void *user)
+{
+  double              abc[3];
+  double             *vert;
+  p4est_topidx_t      vind;
+  global_t           *g;
+  double              lengths[3];
+
+  P4EST_ASSERT (user != NULL);
+  g = (global_t *) user;
+  P4EST_ASSERT (g->proconn != NULL && g->proconn->vertices != NULL);
+  P4EST_ASSERT (0 <= which_tree && which_tree < g->proconn->num_trees);
+  vind = g->proconn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
+  vert = &g->proconn->vertices[3 * vind + 0];
+
+  /* compute bounding box lengths */
+  lengths[0] = g->aabb[1] - g->aabb[0];
+  lengths[1] = g->aabb[3] - g->aabb[2];
+  lengths[2] = g->aabb[5] - g->aabb[4];
+
+  /* shift back */
+  abc[0] =
+    ((cp->xyz[0] - g->aabb[0]) / lengths[0] + 0.25) * g->nbricks[0] / 1.5;
+  abc[1] =
+    ((cp->xyz[1] - g->aabb[2]) / lengths[1] + 0.25) * g->nbricks[1] / 1.5;
+  abc[2] =
+    ((cp->xyz[2] - g->aabb[4]) / lengths[2] - 0.25) * g->nbricks[2] / 0.5;
+
+  /* shift by brick position */
+  cp->inv[0] = abc[0] - vert[0];
+  cp->inv[1] = abc[1] - vert[1];
+  cp->inv[2] = abc[2] - vert[2];
 }
 
 static void
