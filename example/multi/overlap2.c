@@ -3582,10 +3582,8 @@ tets_refine_geometrical_fn (p4est_t *p4est, p4est_topidx_t which_tree,
 
   dist = sqrt (phys[0] * phys[0] + phys[1] * phys[1] + phys[2] * phys[2]);
 
-  P4EST_PRODUCTIONF ("Got here with %f.\n", dist);
-
   /* refine quadrants that are close enough to point of interest */
-  if (quadrant->level < 7 - floor (dist / 0.1)) {
+  if (quadrant->level < 9 - floor (dist / 0.1)) {
     return 1;
   }
 
@@ -3687,7 +3685,7 @@ tets_init_producer (global_t *g)
     );
 
   /* setup producer mesh */
-  p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, 3, 1,
+  p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, 5, 1,
                               sizeof (simple_data_t), NULL, NULL);
 
   /* refine around a point of interest */
