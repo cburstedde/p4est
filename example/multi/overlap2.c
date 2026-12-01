@@ -3578,7 +3578,7 @@ tets_refine_geometrical_fn (p4est_t *p4est, p4est_topidx_t which_tree,
   /* compute scaled distance from point of interest */
   phys[0] = (phys[0] - g->aabb[0]) * 2. / lengths[0] - 0.6;
   phys[1] = (phys[1] - g->aabb[2]) * 2. / lengths[1] - 0.8;
-  phys[2] = (phys[2] - g->aabb[4]) * 2. / lengths[2] - 1;
+  phys[2] = (phys[2] - g->aabb[4]) * 2. / lengths[2] - 1.;
 
   dist = sqrt (phys[0] * phys[0] + phys[1] * phys[1] + phys[2] * phys[2]);
 
@@ -3647,6 +3647,7 @@ tets_init_producer (global_t *g)
   refine_ctx_t        producer_refine_context, *pref_ctx =
     &producer_refine_context;
   double              lengths[3], min_length;
+  coordinate_usr_ctx_t *usr_ctx;
 
   /* set g->p */
   p = g->p = &g->pro;
@@ -3696,14 +3697,11 @@ tets_init_producer (global_t *g)
   /* partition the refined p4est */
   p4est_partition (p->pro4est, 0, NULL);
 
-  /* generate a local set of cell values by interpolating a function */
-  p->lquad_idx = 0;
-  p4est_iterate (p->pro4est, NULL, g, tets_producer_init_quadrants_fn, NULL
-#ifdef P4_TO_P8
-                 , NULL
-#endif
-                 , NULL);
-  p->pro4est->user_pointer = p;
+  /* initialize usr_ctx */
+  g->usr_ctx = usr_ctx = P4EST_ALLOC (coordinate_usr_ctx_t, 1);
+  usr_ctx->conn = g->p->proconn;
+  usr_ctx->invmap = coordinate_scaled_brick_invmap;
+  usr_ctx->user = g;
 }
 
 static void
@@ -3772,26 +3770,39 @@ tets_compute_aabb (global_t *g)
 }
 
 static void
+tets_partition (global_t *g)
+{
+  /* query centers of each tetrahedron */
+  tets_query_centers (g);
+
+  /* init all quadrant data to zero, just to be sure */
+  p4est_reset_data (g->p->pro4est, sizeof (int), simple_partition_init_fn,
+                    NULL);
+
+  /* perform an exchange and count queries found in each quadrant */
+  overlap_exchange (g->p->pro4est, g->queries, g->glocomm, g->glocomm, 0, 0,
+                    simple_intersect_fn, simple_partition_fn, g->usr_ctx);
+
+  /* repartition p4est based on the amount of queries found on each process */
+  p4est_partition (g->p->pro4est, 1, simple_producer_weight_fn);
+
+  /* reset quadrant data to previous size */
+  p4est_reset_data (g->p->pro4est, sizeof (simple_data_t), NULL, NULL);
+
+  /* free queries again */
+  sc_array_destroy_null (&g->queries);
+}
+
+static void
 tets_exchange (global_t *g)
 {
-  coordinate_usr_ctx_t *usr_ctx;
-
   P4EST_ASSERT (g != NULL);
   P4EST_ASSERT (g->p->pro4est != NULL);
   P4EST_ASSERT (g->queries != NULL);
 
-  /* initialize usr_ctx */
-  g->usr_ctx = usr_ctx = P4EST_ALLOC (coordinate_usr_ctx_t, 1);
-  usr_ctx->conn = g->p->proconn;
-  usr_ctx->invmap = coordinate_scaled_brick_invmap;
-  usr_ctx->user = g;
-
   /* perform exchange */
   overlap_exchange (g->p->pro4est, g->queries, g->glocomm, g->glocomm, 0, 0,
-                    simple_intersect_fn, simple_interpolate_fn, usr_ctx);
-
-  /* cleanup */
-  P4EST_FREE (usr_ctx);
+                    simple_intersect_fn, simple_interpolate_fn, g->usr_ctx);
 }
 
 /* Print the coordinates of a tetrahedron to a given file. */
@@ -4417,8 +4428,24 @@ tets_init (global_t *g)
 static void
 tets_run (global_t *g)
 {
+  /* repartition the mesh for better load balance if enabled */
+  if (g->partition_for_loadbalance) {
+    /* creates its own queries and has to be called before query_centers */
+    tets_partition (g);
+  }
+
   /* query centroids of tetrahedra */
   tets_query_centers (g);
+
+  /* generate a local set of cell values by interpolating a function */
+  g->p->lquad_idx = 0;
+  g->p->pro4est->user_pointer = g;
+  p4est_iterate (g->p->pro4est, NULL, g, tets_producer_init_quadrants_fn, NULL
+#ifdef P4_TO_P8
+                 , NULL
+#endif
+                 , NULL);
+  g->p->pro4est->user_pointer = g->p;
 
   /* perform an exchange between the tetrahedra mesh and the producer forest */
   tets_exchange (g);
@@ -4434,8 +4461,12 @@ tets_reset (global_t *g)
   sc_array_destroy_null (&g->queries);
   sc_array_destroy_null (&g->tets);
 
+  /* free producer p4est mesh */
   p4est_destroy (g->p->pro4est);
   p4est_connectivity_destroy (g->p->proconn);
+
+  /* user context for intersection tests */
+  P4EST_FREE (g->usr_ctx);
 }
 #endif
 
