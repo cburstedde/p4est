@@ -3583,7 +3583,7 @@ tets_refine_geometrical_fn (p4est_t *p4est, p4est_topidx_t which_tree,
   dist = sqrt (phys[0] * phys[0] + phys[1] * phys[1] + phys[2] * phys[2]);
 
   /* refine quadrants that are close enough to point of interest */
-  if (quadrant->level < 9 - floor (dist / 0.1)) {
+  if (quadrant->level < g->refinement_maxlevel - floor (dist / 0.1)) {
     return 1;
   }
 
@@ -4661,14 +4661,13 @@ main (int argc, char **argv)
       ue = usagerr (opt, "Notify communication tree levels greater than 1");
     }
     if (g->input_file != NULL
-        && (g->conprocs != mpisize || g->proprocs != mpisize
-            || g->con.cminl != 1 ||
+        && (g->conprocs != mpisize || g->proprocs != mpisize ||
 #ifndef P4_TO_P8
             g->example != 2 || g->refinement_method != 3 ||
 #else
             g->example != 0 || g->refinement_method != 1 ||
 #endif
-            g->refinement_maxlevel != 5)) {
+            g->con.cminl != 1)) {
       ue =
         usagerr (opt,
                  "Tetrahedron example (enabled by file name) uses only parameter subset");
