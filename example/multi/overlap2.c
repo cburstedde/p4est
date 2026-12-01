@@ -4007,6 +4007,63 @@ tets_output_results (global_t *g, int text, int vtk)
   }
 }
 
+static void
+tets_verify (global_t *g)
+{
+  double              norms[2], global_norms[2];
+  double              maxima[2], global_maxima[2];
+  double              sol;
+  size_t              qi;
+  size_t              set_qpoints;
+  long long           num_set, global_num_set;
+  simple_point_t     *sp;
+  int                 mpiret;
+
+  P4EST_GLOBAL_PRODUCTION ("OVERLAP: result verification\n");
+
+  /* compute absolute error and norm of solution */
+  maxima[0] = maxima[1] = 0.;
+  norms[0] = norms[1] = 0.;
+  set_qpoints = 0;
+  for (qi = 0; qi < g->queries->elem_count; qi++) {
+    sp = (simple_point_t *) sc_array_index (g->queries, qi);
+    if (sp->data.isset) {
+      set_qpoints++;
+      sol = tets_evaluate (sp->cp.xyz, g);
+      maxima[0] = SC_MAX (maxima[0], fabs (sol));       /* update solution max norm */
+      norms[0] += sol * sol;    /* add to solution norm */
+      sol -= sp->data.myvalue;
+      maxima[1] = SC_MAX (maxima[1], fabs (sol));       /* update error max norm */
+      norms[1] += sol * sol;    /* add to error norm */
+    }
+  }
+
+  /* determine global norms */
+  global_norms[0] = global_norms[1] = 0.;
+  mpiret =
+    sc_MPI_Reduce (norms, global_norms, 2, sc_MPI_DOUBLE, sc_MPI_SUM, 0,
+                   g->glocomm);
+  SC_CHECK_MPI (mpiret);
+  global_maxima[0] = global_maxima[1] = 0.;
+  mpiret =
+    sc_MPI_Reduce (maxima, global_maxima, 2, sc_MPI_DOUBLE, sc_MPI_MAX, 0,
+                   g->glocomm);
+  SC_CHECK_MPI (mpiret);
+  num_set = (long long) set_qpoints;
+  global_num_set = 0;
+  mpiret =
+    sc_MPI_Reduce (&num_set, &global_num_set, 1, sc_MPI_LONG_LONG_INT,
+                   sc_MPI_SUM, 0, g->glocomm);
+  SC_CHECK_MPI (mpiret);
+
+  P4EST_GLOBAL_PRODUCTIONF ("Euclidean norm of sol %f and err %f. "
+                            "Max norm of sol %f and err %f."
+                            " %lld points received data.\n",
+                            sqrt (global_norms[0]), sqrt (global_norms[1]),
+                            global_maxima[0], global_maxima[1],
+                            global_num_set);
+}
+
 /* ---------------------------------------------------------------------- */
 /*                           EXAMPLE APPLICATIONS                         */
 /* ---------------------------------------------------------------------- */
@@ -4449,6 +4506,9 @@ tets_run (global_t *g)
 
   /* perform an exchange between the tetrahedra mesh and the producer forest */
   tets_exchange (g);
+
+  /* verify interpolation yields sensible results */
+  tets_verify (g);
 
   /* output the results to vtk */
   tets_output_results (g, g->output_text, g->output_vtk);
