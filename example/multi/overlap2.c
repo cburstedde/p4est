@@ -1805,6 +1805,7 @@ typedef struct global
   sc_array_t         *tets;
   sc_array_t         *queries;
   double              aabb[6];
+  double              lengths[3];
   int                 nbricks[3];
   p4est_connectivity_t *proconn;
 }
@@ -2140,7 +2141,6 @@ coordinate_scaled_brick_map (p4est_geometry_t *geom,
 #endif
   double             *vert;
   p4est_topidx_t      vind;
-  double              lengths[3];
 
   P4EST_ASSERT (geom != NULL);
   P4EST_ASSERT (geom->X == coordinate_scaled_brick_map);
@@ -2150,16 +2150,13 @@ coordinate_scaled_brick_map (p4est_geometry_t *geom,
   vert = &g->proconn->vertices[3 * vind + 0];
 
   /* scale brick to bounding box */
-  lengths[0] = g->aabb[1] - g->aabb[0];
-  lengths[1] = g->aabb[3] - g->aabb[2];
-  lengths[2] = g->aabb[5] - g->aabb[4];
-  xyz[0] = g->aabb[0] - 0.25 * lengths[0] +
-    (vert[0] + abc[0]) / g->nbricks[0] * lengths[0] * 1.5;
-  xyz[1] = g->aabb[2] + 0.25 * lengths[1] +
-    (vert[1] + abc[1]) / g->nbricks[1] * lengths[1] * 0.5;
+  xyz[0] = g->aabb[0] - 0.25 * g->lengths[0] +
+    (vert[0] + abc[0]) / g->nbricks[0] * g->lengths[0] * 1.5;
+  xyz[1] = g->aabb[2] + 0.25 * g->lengths[1] +
+    (vert[1] + abc[1]) / g->nbricks[1] * g->lengths[1] * 0.5;
 #ifdef P4_TO_P8
-  xyz[2] = g->aabb[4] - 0.25 * lengths[2] +
-    (vert[2] + abc[2]) / g->nbricks[2] * lengths[2] * 1.5;
+  xyz[2] = g->aabb[4] - 0.25 * g->lengths[2] +
+    (vert[2] + abc[2]) / g->nbricks[2] * g->lengths[2] * 1.5;
 #else
   xyz[2] = 0.;
 #endif
@@ -2184,7 +2181,6 @@ coordinate_scaled_brick_invmap (p4est_connectivity_t *conn,
   double             *vert;
   p4est_topidx_t      vind;
   global_t           *g;
-  double              lengths[3];
 
   P4EST_ASSERT (user != NULL);
   g = (global_t *) user;
@@ -2193,19 +2189,14 @@ coordinate_scaled_brick_invmap (p4est_connectivity_t *conn,
   vind = g->proconn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
   vert = &g->proconn->vertices[3 * vind + 0];
 
-  /* compute bounding box lengths */
-  lengths[0] = g->aabb[1] - g->aabb[0];
-  lengths[1] = g->aabb[3] - g->aabb[2];
-  lengths[2] = g->aabb[5] - g->aabb[4];
-
   /* shift back */
   abc[0] =
-    ((cp->xyz[0] - g->aabb[0]) / lengths[0] + 0.25) * g->nbricks[0] / 1.5;
+    ((cp->xyz[0] - g->aabb[0]) / g->lengths[0] + 0.25) * g->nbricks[0] / 1.5;
   abc[1] =
-    ((cp->xyz[1] - g->aabb[2]) / lengths[1] - 0.25) * g->nbricks[1] / 0.5;
+    ((cp->xyz[1] - g->aabb[2]) / g->lengths[1] - 0.25) * g->nbricks[1] / 0.5;
 #ifdef P4_TO_P8
   abc[2] =
-    ((cp->xyz[2] - g->aabb[4]) / lengths[2] + 0.25) * g->nbricks[2] / 1.5;
+    ((cp->xyz[2] - g->aabb[4]) / g->lengths[2] + 0.25) * g->nbricks[2] / 1.5;
 #else
   abc[2] = 0;
 #endif
@@ -3574,7 +3565,6 @@ tets_refine_geometrical_fn (p4est_t *p4est, p4est_topidx_t which_tree,
   double              qxyz[3];
   double              phys[3] = { 0, 0, 0 };
   double              dist;
-  double              lengths[3];
 
   P4EST_ASSERT (p4est != NULL);
   P4EST_ASSERT (p4est->user_pointer != NULL);
@@ -3584,18 +3574,11 @@ tets_refine_geometrical_fn (p4est_t *p4est, p4est_topidx_t which_tree,
   coordinate_get_quadrant_center (quadrant, qxyz);
   g->p->progeom->X (g->p->progeom, which_tree, qxyz, phys);
 
-  /* compute bounding box lengths */
-  lengths[0] = g->aabb[1] - g->aabb[0];
-  lengths[1] = g->aabb[3] - g->aabb[2];
-#ifdef P4_TO_P8
-  lengths[2] = g->aabb[5] - g->aabb[4];
-#endif
-
   /* compute scaled distance from point of interest */
-  phys[0] = (phys[0] - g->aabb[0]) * 2. / lengths[0] - 0.6;
-  phys[1] = (phys[1] - g->aabb[2]) * 2. / lengths[1] - 0.8;
+  phys[0] = (phys[0] - g->aabb[0]) * 2. / g->lengths[0] - 0.6;
+  phys[1] = (phys[1] - g->aabb[2]) * 2. / g->lengths[1] - 0.8;
 #ifdef P4_TO_P8
-  phys[2] = (phys[2] - g->aabb[4]) * 2. / lengths[2] - 1.;
+  phys[2] = (phys[2] - g->aabb[4]) * 2. / g->lengths[2] - 1.;
 #else
   phys[2] = 0;
 #endif
@@ -3614,18 +3597,16 @@ static double
 tets_evaluate (double pxyz[3], global_t *g)
 {
   double              r[3];
-  double              lengths[3];
-
-  /* compute bounding box lengths */
-  lengths[0] = g->aabb[1] - g->aabb[0];
-  lengths[1] = g->aabb[3] - g->aabb[2];
-  lengths[2] = g->aabb[5] - g->aabb[4];
 
   P4EST_ASSERT (pxyz != NULL);
 
-  r[0] = (pxyz[0] - g->aabb[0]) * 2. / lengths[0] - 0.6;
-  r[1] = (pxyz[1] - g->aabb[2]) * 2. / lengths[1] - 0.8;
-  r[2] = (pxyz[2] - g->aabb[4]) * 2. / lengths[2] - 1;
+  r[0] = (pxyz[0] - g->aabb[0]) * 2. / g->lengths[0] - 0.6;
+  r[1] = (pxyz[1] - g->aabb[2]) * 2. / g->lengths[1] - 0.8;
+#ifdef P4_TO_P8
+  r[2] = (pxyz[2] - g->aabb[4]) * 2. / g->lengths[2] - 1;
+#else
+  r[2] = 0.;
+#endif
   return
     .1 + .9 * exp (-0.5 * (SC_SQR (r[0]) + SC_SQR (r[1]) + SC_SQR (r[2])));
 }
@@ -3666,7 +3647,7 @@ tets_init_producer (global_t *g)
   producer_t         *p;
   refine_ctx_t        producer_refine_context, *pref_ctx =
     &producer_refine_context;
-  double              lengths[3], min_length;
+  double              brick_lengths[3], min_length;
   coordinate_usr_ctx_t *usr_ctx;
 
   /* set g->p */
@@ -3680,16 +3661,16 @@ tets_init_producer (global_t *g)
    * We will scale the brick such that it has 1.5 times the extent of the
    * tetrahedra mesh in x and y direction and 0.5 times the extent in
    * z direction. */
-  lengths[0] = (g->aabb[1] - g->aabb[0]) * 1.5;
-  lengths[1] = (g->aabb[3] - g->aabb[2]) / 2.;
-  lengths[2] = (g->aabb[5] - g->aabb[4]) * 1.5;
-  min_length = SC_MIN (lengths[0], lengths[1]);
+  brick_lengths[0] = g->lengths[0] * 1.5;
+  brick_lengths[1] = g->lengths[1] / 2.;
+  min_length = SC_MIN (brick_lengths[0], brick_lengths[1]);
 #ifdef P4_TO_P8
-  min_length = SC_MIN (min_length, lengths[2]);
-  g->nbricks[2] = roundf (lengths[2] / min_length);
+  brick_lengths[2] = g->lengths[2] * 1.5;
+  min_length = SC_MIN (min_length, brick_lengths[2]);
+  g->nbricks[2] = roundf (brick_lengths[2] / min_length);
 #endif
-  g->nbricks[0] = roundf (lengths[0] / min_length);
-  g->nbricks[1] = roundf (lengths[1] / min_length);
+  g->nbricks[0] = roundf (brick_lengths[0] / min_length);
+  g->nbricks[1] = roundf (brick_lengths[1] / min_length);
 
   /* setup producer geometry */
   p->progeom = &p->producer_geometry;
@@ -3793,6 +3774,13 @@ tets_compute_aabb (global_t *g)
   g->aabb[0] = -g->aabb[0];
   g->aabb[2] = -g->aabb[2];
   g->aabb[4] = -g->aabb[4];
+  g->lengths[0] = g->aabb[1] - g->aabb[0];
+  g->lengths[1] = g->aabb[3] - g->aabb[2];
+#ifdef P4_TO_P8
+  g->lengths[2] = g->aabb[5] - g->aabb[4];
+#else
+  g->lengths[2] = 0.;
+#endif
 }
 
 static void
