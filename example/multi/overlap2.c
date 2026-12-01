@@ -87,8 +87,9 @@
  * "simple_" overset example. If desired, the adaptive refinement workflow can
  * be called before.
  *
- * Additionally, the consumer p4est can be replaced by a mesh of tetrahedra
- * (or triangles in 2D) which are read from file using the -F option.
+ * In the "tets_" section of this example we implement an example workflow
+ * for using a tetrahedra (2D: triangle) mesh as consumer instead of a p4est.
+ * In this scenario the mesh is read from file using the -F option.
  * To do this the tetrahedra have to be passed in an scda file format that
  * contains a single array section. The array has to contain 12 (or 9 in 2D)
  * double values per cell representing the 3D coordinates of its 4 (3 in 2D)
