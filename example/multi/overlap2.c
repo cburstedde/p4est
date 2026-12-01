@@ -2155,11 +2155,11 @@ coordinate_scaled_brick_map (p4est_geometry_t *geom,
   lengths[2] = g->aabb[5] - g->aabb[4];
   xyz[0] = g->aabb[0] - 0.25 * lengths[0] +
     (vert[0] + abc[0]) / g->nbricks[0] * lengths[0] * 1.5;
-  xyz[1] = g->aabb[2] - 0.25 * lengths[1] +
-    (vert[1] + abc[1]) / g->nbricks[1] * lengths[1] * 1.5;
+  xyz[1] = g->aabb[2] + 0.25 * lengths[1] +
+    (vert[1] + abc[1]) / g->nbricks[1] * lengths[1] * 0.5;
 #ifdef P4_TO_P8
-  xyz[2] = g->aabb[4] + 0.25 * lengths[2] +
-    (vert[2] + abc[2]) / g->nbricks[2] * lengths[2] * 0.5;
+  xyz[2] = g->aabb[4] - 0.25 * lengths[2] +
+    (vert[2] + abc[2]) / g->nbricks[2] * lengths[2] * 1.5;
 #else
   xyz[2] = 0.;
 #endif
@@ -2202,10 +2202,10 @@ coordinate_scaled_brick_invmap (p4est_connectivity_t *conn,
   abc[0] =
     ((cp->xyz[0] - g->aabb[0]) / lengths[0] + 0.25) * g->nbricks[0] / 1.5;
   abc[1] =
-    ((cp->xyz[1] - g->aabb[2]) / lengths[1] + 0.25) * g->nbricks[1] / 1.5;
+    ((cp->xyz[1] - g->aabb[2]) / lengths[1] - 0.25) * g->nbricks[1] / 0.5;
 #ifdef P4_TO_P8
   abc[2] =
-    ((cp->xyz[2] - g->aabb[4]) / lengths[2] - 0.25) * g->nbricks[2] / 0.5;
+    ((cp->xyz[2] - g->aabb[4]) / lengths[2] + 0.25) * g->nbricks[2] / 1.5;
 #else
   abc[2] = 0;
 #endif
@@ -3681,8 +3681,8 @@ tets_init_producer (global_t *g)
    * tetrahedra mesh in x and y direction and 0.5 times the extent in
    * z direction. */
   lengths[0] = (g->aabb[1] - g->aabb[0]) * 1.5;
-  lengths[1] = (g->aabb[3] - g->aabb[2]) * 1.5;
-  lengths[2] = (g->aabb[5] - g->aabb[4]) / 2.;
+  lengths[1] = (g->aabb[3] - g->aabb[2]) / 2.;
+  lengths[2] = (g->aabb[5] - g->aabb[4]) * 1.5;
   min_length = SC_MIN (lengths[0], lengths[1]);
 #ifdef P4_TO_P8
   min_length = SC_MIN (min_length, lengths[2]);
