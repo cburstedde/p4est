@@ -4516,13 +4516,11 @@ tets_init (global_t *g)
 static void
 tets_run (global_t *g)
 {
-#ifdef P4_TO_P8
   /* repartition the mesh for better load balance if enabled */
   if (g->partition_for_loadbalance) {
     /* creates its own queries and has to be called before query_centers */
     tets_partition (g);
   }
-#endif
 
   /* query centroids of tetrahedra */
   tets_query_centers (g);
