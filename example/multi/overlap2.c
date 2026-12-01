@@ -3460,10 +3460,13 @@ adaptive_refine_fn (p4est_t *p4est, p4est_topidx_t which_tree,
 /* Functionality to read a consumer tetrahedra mesh from file and use it
  * in an overset. */
 
+#define TET_CORNERS (P4EST_DIM + 1)
+
 /* struct representing a triangle */
 typedef struct tetrahedron
 {
-  double              coords[12];       /* the coordinates of the four 3D corners */
+  /* the coordinates of the three 2D / four 3D corners */
+  double              coords[3 * TET_CORNERS];
 }
 tets_t;
 
@@ -3472,7 +3475,9 @@ tets_t;
  * This function reads in tetrahedra from an scda file containing a single array
  * data section, which contains a set of tetrahedra. Each tetrahedron is encoded
  * by the 12 doubles necessary to describe its four corners in 3D. The
- * tetrahedra are read in parallel according to a uniform partition. */
+ * tetrahedra are read in parallel according to a uniform partition.
+ * In 2D triangles this function reads triangles encoded as 9 doubles that
+ * describe the three corners. */
 static void
 tets_read_scda_file (global_t *g)
 {
@@ -3505,7 +3510,7 @@ tets_read_scda_file (global_t *g)
                   "sc_scda_fread_section_header failed for number of meshes");
   P4EST_ASSERT (section_type == 'A');
   P4EST_ASSERT (strcmp (read_user_string, "Cells") == 0);
-  P4EST_ASSERT (elem_size == 96);       /* 4 points with 3 double coordinates each */
+  P4EST_ASSERT (elem_size == 24 * TET_CORNERS); /* 4 points with 3 double coordinates each */
 
   /* compute partition of the elements between the processes */
   elem_counts = sc_array_new_count (sizeof (sc_scda_ulong), g->glosize);
@@ -3531,7 +3536,8 @@ tets_read_scda_file (global_t *g)
   g->tets = sc_array_new_count (sizeof (tets_t), local_elem_count);
   for (it = 0; it < g->tets->elem_count; it++) {
     tet = (tets_t *) sc_array_index (g->tets, it);
-    memcpy (tet->coords, sc_array_index (data, it), 12 * sizeof (double));
+    memcpy (tet->coords, sc_array_index (data, it),
+            3 * TET_CORNERS * sizeof (double));
   }
   P4EST_GLOBAL_PRODUCTIONF
     ("Read in %ld tetrahedra in parallel from file %s\n",
@@ -3710,7 +3716,7 @@ tets_query_centers (global_t *g)
   size_t              itz;
   tets_t             *tet;
   simple_point_t     *sp;
-  int                 i;
+  int                 id, ic;
   p4est_locidx_t      lquad_idx;
 
   g->queries =
@@ -3721,10 +3727,12 @@ tets_query_centers (global_t *g)
   for (itz = 0; itz < g->tets->elem_count; itz++) {
     sp = (simple_point_t *) sc_array_index (g->queries, itz);
     tet = (tets_t *) sc_array_index (g->tets, itz);
-    for (i = 0; i < 3; i++) {
-      sp->cp.xyz[i] =
-        (tet->coords[i] + tet->coords[3 + i] + tet->coords[6 + i] +
-         tet->coords[9 + i]) / 4.;
+    for (id = 0; id < 3; id++) {
+      sp->cp.xyz[id] = 0;
+      for (ic = 0; ic < TET_CORNERS; ic++) {
+        sp->cp.xyz[id] += tet->coords[3 * ic + id];
+      }
+      sp->cp.xyz[id] /= 4.;
     }
     sp->cp.lnum = lquad_idx++;
     sp->cp.which_tree = -1;
@@ -3811,7 +3819,7 @@ tets_print_tet (FILE *file, tets_t *tet)
 {
   int                 ip;
 
-  for (ip = 0; ip < 4; ip++) {
+  for (ip = 0; ip < TET_CORNERS; ip++) {
     fprintf (file,
              "          %16.8e %16.8e %16.8e\n",
              tet->coords[3 * ip], tet->coords[3 * ip + 1],
@@ -3831,7 +3839,7 @@ tets_write_local_tets_to_vtk (global_t *g)
   size_t              num_tets;
   simple_point_t     *sp;
 
-  snprintf (file_name, BUFSIZ, "p8est_consumer_%04d.vtu", g->glorank);
+  snprintf (file_name, BUFSIZ, P4EST_STRING "_consumer_%04d.vtu", g->glorank);
   file = fopen (file_name, "wb");
 
   /* print_header */
@@ -3842,7 +3850,7 @@ tets_write_local_tets_to_vtk (global_t *g)
   fprintf (file, "  <UnstructuredGrid>\n");
   fprintf (file,
            "    <Piece NumberOfPoints=\"%lld\" NumberOfCells=\"%lld\">\n",
-           (long long) 4 * num_tets, (long long) num_tets);
+           (long long) TET_CORNERS * num_tets, (long long) num_tets);
 
   /* write points */
   fprintf (file, "      <Points>\n");
@@ -3862,8 +3870,8 @@ tets_write_local_tets_to_vtk (global_t *g)
            " format=\"%s\">\n", "Int32", "ascii");
   for (itz = 0; itz < num_tets; ++itz) {
     fprintf (file, "         ");
-    for (ip = 0; ip < 4; ip++) {
-      fprintf (file, " %lld", (long long) 4 * itz + ip);
+    for (ip = 0; ip < TET_CORNERS; ip++) {
+      fprintf (file, " %lld", (long long) TET_CORNERS * itz + ip);
     }
     fprintf (file, "\n");
   }
@@ -3874,7 +3882,7 @@ tets_write_local_tets_to_vtk (global_t *g)
            " format=\"%s\">\n", "Int32", "ascii");
   fprintf (file, "         ");
   for (itz = 1, skz = 1; itz <= num_tets; itz++, skz++) {
-    fprintf (file, " %lld", (long long) (4 * itz));
+    fprintf (file, " %lld", (long long) (TET_CORNERS * itz));
     if (!(skz % 8) && itz != num_tets)
       fprintf (file, "\n         ");
   }
@@ -3886,7 +3894,11 @@ tets_write_local_tets_to_vtk (global_t *g)
            " format=\"%s\">\n", "ascii");
   fprintf (file, "         ");
   for (itz = 0, skz = 1; itz < num_tets; itz++, skz++) {
+#ifndef P4_TO_P8
+    fprintf (file, " %d", 5);   /* 5 denotes a triangle in vtk */
+#else
     fprintf (file, " %d", 10);  /* 10 denotes a tetrahedron in vtk */
+#endif
     if (!(skz % 20) && itz != (num_tets - 1))
       fprintf (file, "\n         ");
   }
@@ -3939,7 +3951,7 @@ tets_write_tets_pvtu (global_t *g)
   int                 ir;
 
   /* determine file name from role and mesh id */
-  snprintf (file_name, BUFSIZ, "p8est_consumer.pvtu");
+  snprintf (file_name, BUFSIZ, P4EST_STRING "_consumer.pvtu");
   file = fopen (file_name, "wb");
 
   /* write header */
@@ -3960,7 +3972,8 @@ tets_write_tets_pvtu (global_t *g)
 
   /* add all ranks as piece */
   for (ir = 0; ir < g->glosize; ir++) {
-    fprintf (file, "    <Piece Source=\"p8est_consumer_%04d.vtu\"/>\n", ir);
+    fprintf (file, "    <Piece Source=\"%s_consumer_%04d.vtu\"/>\n",
+             P4EST_STRING, ir);
   }
 
   /* write footer and close */
@@ -3986,6 +3999,7 @@ tets_output_results (global_t *g, int text, int vtk)
     tets_write_local_tets_to_vtk (g);
     tets_write_tets_pvtu (g);
 
+#ifdef P4_TO_P8
     /* producer side vtk output */
     /* allocate arrays needed for producer side output */
     plnq = p->pro4est->local_num_quadrants;
@@ -4004,6 +4018,7 @@ tets_output_results (global_t *g, int text, int vtk)
 
     /* destroy vtk specific arrays */
     sc_array_destroy (p->interpolation_data);
+#endif
   }
 }
 
@@ -4467,33 +4482,37 @@ apps_reset (global_t *g)
   P4EST_FREE (g->usr_ctx);
 }
 
-#ifdef P4_TO_P8
 static void
 tets_init (global_t *g)
 {
   /* read in the tetrahedra from the passed input file */
   tets_read_scda_file (g);
 
+#ifdef P4_TO_P8
   /* compute the axis-alinged bounding box of all tetrahedra to adapt the
    * size of the producer p4est accordingly */
   tets_compute_aabb (g);
 
   /* use the producer_t to define a common p4est producer mesh */
   tets_init_producer (g);
+#endif
 }
 
 static void
 tets_run (global_t *g)
 {
+#ifdef P4_TO_P8
   /* repartition the mesh for better load balance if enabled */
   if (g->partition_for_loadbalance) {
     /* creates its own queries and has to be called before query_centers */
     tets_partition (g);
   }
+#endif
 
   /* query centroids of tetrahedra */
   tets_query_centers (g);
 
+#ifdef P4_TO_P8
   /* generate a local set of cell values by interpolating a function */
   g->p->lquad_idx = 0;
   g->p->pro4est->user_pointer = g;
@@ -4510,6 +4529,7 @@ tets_run (global_t *g)
   /* verify interpolation yields sensible results */
   tets_verify (g);
 
+#endif
   /* output the results to vtk */
   tets_output_results (g, g->output_text, g->output_vtk);
 }
@@ -4521,14 +4541,15 @@ tets_reset (global_t *g)
   sc_array_destroy_null (&g->queries);
   sc_array_destroy_null (&g->tets);
 
+#ifdef P4_TO_P8
   /* free producer p4est mesh */
   p4est_destroy (g->p->pro4est);
   p4est_connectivity_destroy (g->p->proconn);
 
   /* user context for intersection tests */
   P4EST_FREE (g->usr_ctx);
-}
 #endif
+}
 
 static int
 usagerr (sc_options_t *opt, const char *msg)
@@ -4695,7 +4716,6 @@ main (int argc, char **argv)
     }
     else {
       /* run the alternative example with a tetrahedra mesh read from file */
-#ifdef P4_TO_P8
       /* read in tetrahedra from a file and create a producer brick p4est */
       tets_init (g);
 
@@ -4704,9 +4724,6 @@ main (int argc, char **argv)
 
       /* destroy producer mesh and tetrahedra */
       tets_reset (g);
-#else
-      SC_ABORT ("2D triangles files not implemented yet.\n");
-#endif
     }
   }
 
