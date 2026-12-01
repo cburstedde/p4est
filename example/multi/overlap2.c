@@ -2157,8 +2157,12 @@ coordinate_scaled_brick_map (p4est_geometry_t *geom,
     (vert[0] + abc[0]) / g->nbricks[0] * lengths[0] * 1.5;
   xyz[1] = g->aabb[2] - 0.25 * lengths[1] +
     (vert[1] + abc[1]) / g->nbricks[1] * lengths[1] * 1.5;
+#ifdef P4_TO_P8
   xyz[2] = g->aabb[4] + 0.25 * lengths[2] +
     (vert[2] + abc[2]) / g->nbricks[2] * lengths[2] * 0.5;
+#else
+  xyz[2] = 0.;
+#endif
 
 #ifdef P4EST_ENABLE_DEBUG
   /* test inverse mapping for consistency */
@@ -2199,8 +2203,12 @@ coordinate_scaled_brick_invmap (p4est_connectivity_t *conn,
     ((cp->xyz[0] - g->aabb[0]) / lengths[0] + 0.25) * g->nbricks[0] / 1.5;
   abc[1] =
     ((cp->xyz[1] - g->aabb[2]) / lengths[1] + 0.25) * g->nbricks[1] / 1.5;
+#ifdef P4_TO_P8
   abc[2] =
     ((cp->xyz[2] - g->aabb[4]) / lengths[2] - 0.25) * g->nbricks[2] / 0.5;
+#else
+  abc[2] = 0;
+#endif
 
   /* shift by brick position */
   cp->inv[0] = abc[0] - vert[0];
@@ -3579,12 +3587,18 @@ tets_refine_geometrical_fn (p4est_t *p4est, p4est_topidx_t which_tree,
   /* compute bounding box lengths */
   lengths[0] = g->aabb[1] - g->aabb[0];
   lengths[1] = g->aabb[3] - g->aabb[2];
+#ifdef P4_TO_P8
   lengths[2] = g->aabb[5] - g->aabb[4];
+#endif
 
   /* compute scaled distance from point of interest */
   phys[0] = (phys[0] - g->aabb[0]) * 2. / lengths[0] - 0.6;
   phys[1] = (phys[1] - g->aabb[2]) * 2. / lengths[1] - 0.8;
+#ifdef P4_TO_P8
   phys[2] = (phys[2] - g->aabb[4]) * 2. / lengths[2] - 1.;
+#else
+  phys[2] = 0;
+#endif
 
   dist = sqrt (phys[0] * phys[0] + phys[1] * phys[1] + phys[2] * phys[2]);
 
@@ -3669,10 +3683,13 @@ tets_init_producer (global_t *g)
   lengths[0] = (g->aabb[1] - g->aabb[0]) * 1.5;
   lengths[1] = (g->aabb[3] - g->aabb[2]) * 1.5;
   lengths[2] = (g->aabb[5] - g->aabb[4]) / 2.;
-  min_length = SC_MIN (lengths[0], SC_MIN (lengths[1], lengths[2]));
+  min_length = SC_MIN (lengths[0], lengths[1]);
+#ifdef P4_TO_P8
+  min_length = SC_MIN (min_length, lengths[2]);
+  g->nbricks[2] = roundf (lengths[2] / min_length);
+#endif
   g->nbricks[0] = roundf (lengths[0] / min_length);
   g->nbricks[1] = roundf (lengths[1] / min_length);
-  g->nbricks[2] = roundf (lengths[2] / min_length);
 
   /* setup producer geometry */
   p->progeom = &p->producer_geometry;
@@ -3727,12 +3744,13 @@ tets_query_centers (global_t *g)
   for (itz = 0; itz < g->tets->elem_count; itz++) {
     sp = (simple_point_t *) sc_array_index (g->queries, itz);
     tet = (tets_t *) sc_array_index (g->tets, itz);
-    for (id = 0; id < 3; id++) {
+    memset (sp->cp.xyz, 0, sizeof (double) * 3);
+    for (id = 0; id < P4EST_DIM; id++) {
       sp->cp.xyz[id] = 0;
       for (ic = 0; ic < TET_CORNERS; ic++) {
         sp->cp.xyz[id] += tet->coords[3 * ic + id];
       }
-      sp->cp.xyz[id] /= 4.;
+      sp->cp.xyz[id] /= (double) TET_CORNERS;
     }
     sp->cp.lnum = lquad_idx++;
     sp->cp.which_tree = -1;
@@ -3757,7 +3775,7 @@ tets_compute_aabb (global_t *g)
   for (itz = 0; itz < g->tets->elem_count; itz++) {
     tet = (tets_t *) sc_array_index (g->tets, itz);
     /* check for each corner coordinate if it affects the bounding box */
-    for (ic = 0; ic < 4; ic++) {
+    for (ic = 0; ic < TET_CORNERS; ic++) {
       for (id = 0; id < 3; id++) {
         /* for the upcoming allreduce we compute -laabb as a maximum */
         laabb[2 * id] = SC_MAX (laabb[2 * id], -tet->coords[ic * 3 + id]);
@@ -3999,7 +4017,6 @@ tets_output_results (global_t *g, int text, int vtk)
     tets_write_local_tets_to_vtk (g);
     tets_write_tets_pvtu (g);
 
-#ifdef P4_TO_P8
     /* producer side vtk output */
     /* allocate arrays needed for producer side output */
     plnq = p->pro4est->local_num_quadrants;
@@ -4007,6 +4024,7 @@ tets_output_results (global_t *g, int text, int vtk)
 
     /* extract producer data from p4est */
     p->lquad_idx = 0;
+    p->pro4est->user_pointer = p;
     p4est_iterate (p->pro4est, NULL, p, simple_producer_extract_vtk_fn,
 #ifdef P4_TO_P8
                    NULL,
@@ -4018,7 +4036,6 @@ tets_output_results (global_t *g, int text, int vtk)
 
     /* destroy vtk specific arrays */
     sc_array_destroy (p->interpolation_data);
-#endif
   }
 }
 
@@ -4488,14 +4505,12 @@ tets_init (global_t *g)
   /* read in the tetrahedra from the passed input file */
   tets_read_scda_file (g);
 
-#ifdef P4_TO_P8
   /* compute the axis-alinged bounding box of all tetrahedra to adapt the
    * size of the producer p4est accordingly */
   tets_compute_aabb (g);
 
   /* use the producer_t to define a common p4est producer mesh */
   tets_init_producer (g);
-#endif
 }
 
 static void
@@ -4512,7 +4527,6 @@ tets_run (global_t *g)
   /* query centroids of tetrahedra */
   tets_query_centers (g);
 
-#ifdef P4_TO_P8
   /* generate a local set of cell values by interpolating a function */
   g->p->lquad_idx = 0;
   g->p->pro4est->user_pointer = g;
@@ -4529,7 +4543,6 @@ tets_run (global_t *g)
   /* verify interpolation yields sensible results */
   tets_verify (g);
 
-#endif
   /* output the results to vtk */
   tets_output_results (g, g->output_text, g->output_vtk);
 }
@@ -4541,14 +4554,12 @@ tets_reset (global_t *g)
   sc_array_destroy_null (&g->queries);
   sc_array_destroy_null (&g->tets);
 
-#ifdef P4_TO_P8
   /* free producer p4est mesh */
   p4est_destroy (g->p->pro4est);
   p4est_connectivity_destroy (g->p->proconn);
 
   /* user context for intersection tests */
   P4EST_FREE (g->usr_ctx);
-#endif
 }
 
 static int
