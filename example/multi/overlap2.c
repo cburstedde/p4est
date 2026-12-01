@@ -87,6 +87,18 @@
  * "simple_" overset example. If desired, the adaptive refinement workflow can
  * be called before.
  *
+ * Additionally, the consumer p4est can be replaced by a mesh of tetrahedra
+ * (or triangles in 2D) which are read from file using the -F option.
+ * To do this the tetrahedra have to be passed in an scda file format that
+ * contains a single array section. The array has to contain 12 (or 9 in 2D)
+ * double values per cell representing the 3D coordinates of its 4 (3 in 2D)
+ * corners.
+ * The producer mesh is still a p4est. Its size is chosen adaptively, such that
+ * its domain intersects roughly half of the tetrahedra mesh.
+ * Afterwards, we perform the same overset routine as in the simple example.
+ * In particular, we query all cell centers and supply them with solution data
+ * that increases towards one specific point in space.
+ *
  * Usage: p4est_overlap
  * with the following command line options
  * -e    Specify the mappings for the examples. Defaults to 0.
@@ -113,6 +125,13 @@
  * -v,-t Specify the form of the output. If v is true, vtk output is generated
  *       for both meshes. If t is true, a list of all query points with their
  *       evaluation data is printed to the console. Both default to false.
+ * -F    Specify a .scd file that contains a tetrahedra (or triangle in 2D)
+ *       mesh encoding. This mesh will be read and used as a consumer mesh
+ *       instead of a p4est. This option cannot be combined with -e and -r, as
+ *       the tetrahedra example offers exactly one example workflow.
+ *       Furthermore, this cannot be combined with -a, -b and -c, as we use
+ *       only global communicators for simplicity and the tetrahedra mesh
+ *       cannot be refined according to some minimum level.
  */
 
 #include <sc_notify.h>
@@ -4493,7 +4512,7 @@ tets_init (global_t *g)
   /* read in the tetrahedra from the passed input file */
   tets_read_scda_file (g);
 
-  /* compute the axis-alinged bounding box of all tetrahedra to adapt the
+  /* compute the axis-aligned bounding box of all tetrahedra to adapt the
    * size of the producer p4est accordingly */
   tets_compute_aabb (g);
 
