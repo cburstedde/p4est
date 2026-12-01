@@ -3686,7 +3686,7 @@ tets_init_producer (global_t *g)
     );
 
   /* setup producer mesh */
-  p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, 5, 1,
+  p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, p->pminl, 1,
                               sizeof (simple_data_t), NULL, NULL);
 
   /* refine around a point of interest */
@@ -4662,7 +4662,7 @@ main (int argc, char **argv)
     }
     if (g->input_file != NULL
         && (g->conprocs != mpisize || g->proprocs != mpisize
-            || g->con.cminl != 1 || g->pro.pminl != 1 ||
+            || g->con.cminl != 1 ||
 #ifndef P4_TO_P8
             g->example != 2 || g->refinement_method != 3 ||
 #else
