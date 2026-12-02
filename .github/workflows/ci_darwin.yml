@@ -8,6 +8,7 @@ on:
       - "**.cmake.in"
       - "cmake/**"
       - "CMake*"
+      - "doc/"
       - ".github/workflows/ci.yml"
       - ".github/workflows/ci_cmake.yml"
       - ".github/workflows/ci_valgrind.yml"
