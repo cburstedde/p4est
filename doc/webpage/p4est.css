@@ -6,6 +6,10 @@ body {
 	margin: 1em 10% 1em 10%;
 }
 
+h1 {
+        text-align: center;
+}
+
 tt {
         color: #006633;
         font-weight: bold;
