@@ -3718,6 +3718,9 @@ tets_init_producer (global_t *g)
   p->pro4est->user_pointer = g;
   p4est_refine (p->pro4est, 1, tets_refine_geometrical_fn, NULL);
 
+  /* balance the resulting mesh */
+  p4est_balance (p->pro4est, P4EST_CONNECT_FULL, NULL);
+
   /* partition the refined p4est */
   p4est_partition (p->pro4est, 0, NULL);
 
