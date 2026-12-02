@@ -956,10 +956,11 @@ overlap_consumer_producer_notify (overlap_global_t *g)
 
       /* receive the array of simple_point_t data and store it in the buffer */
       mpiret =
-        sc_MPI_Irecv (rb->ops.array, num_ops * p->point_size,
-                      sc_MPI_BYTE, rb->rank, COMM_TAG_CONSDATA, p->glocomm,
-                      (sc_MPI_Request *) sc_array_index_int (p->recv_reqs,
-                                                             i));
+        sc_MPI_Irecv_bytes (rb->ops.array, num_ops * p->point_size,
+                            rb->rank, COMM_TAG_CONSDATA, p->glocomm,
+                            (sc_MPI_Request *) sc_array_index_int (p->
+                                                                   recv_reqs,
+                                                                   i));
       SC_CHECK_MPI (mpiret);
     }
   }
@@ -1000,10 +1001,11 @@ overlap_consumer_post_messages (overlap_consumer_t *c)
     }
 
     mpiret =
-      sc_MPI_Isend (sb->ops.array,
-                    sb->ops.elem_count * c->point_size,
-                    sc_MPI_BYTE, sb->rank, COMM_TAG_CONSDATA, c->glocomm,
-                    (sc_MPI_Request *) sc_array_index_int (c->send_reqs, i));
+      sc_MPI_Isend_bytes (sb->ops.array,
+                          sb->ops.elem_count * c->point_size,
+                          sb->rank, COMM_TAG_CONSDATA, c->glocomm,
+                          (sc_MPI_Request *) sc_array_index_int (c->send_reqs,
+                                                                 i));
     SC_CHECK_MPI (mpiret);
   }
 
@@ -1027,10 +1029,11 @@ overlap_consumer_post_messages (overlap_consumer_t *c)
 
     /* receive the array of simple_point_t data and store it in the buffer */
     mpiret =
-      sc_MPI_Irecv (rb->ops.array,
-                    rb->ops.elem_count * c->point_size,
-                    sc_MPI_BYTE, rb->rank, COMM_TAG_PRODATA, c->glocomm,
-                    (sc_MPI_Request *) sc_array_index_int (c->recv_reqs, i));
+      sc_MPI_Irecv_bytes (rb->ops.array,
+                          rb->ops.elem_count * c->point_size,
+                          rb->rank, COMM_TAG_PRODATA, c->glocomm,
+                          (sc_MPI_Request *) sc_array_index_int (c->recv_reqs,
+                                                                 i));
     SC_CHECK_MPI (mpiret);
   }
 }
@@ -1177,12 +1180,13 @@ overlap_producer_interpolate (overlap_producer_t *p)
         snapshot.iwtime;
       /* send the requested producer data back in a nonblocking way */
       mpiret =
-        sc_MPI_Isend (rb->ops.array,
-                      rb->ops.elem_count * p->point_size,
-                      sc_MPI_BYTE, rb->rank, COMM_TAG_PRODATA, p->glocomm,
-                      (sc_MPI_Request *) sc_array_index_int (p->send_reqs,
-                                                             prod_indices
-                                                             [i]));
+        sc_MPI_Isend_bytes (rb->ops.array,
+                            rb->ops.elem_count * p->point_size,
+                            rb->rank, COMM_TAG_PRODATA, p->glocomm,
+                            (sc_MPI_Request *) sc_array_index_int (p->
+                                                                   send_reqs,
+                                                                   prod_indices
+                                                                   [i]));
       SC_CHECK_MPI (mpiret);
     }
 
