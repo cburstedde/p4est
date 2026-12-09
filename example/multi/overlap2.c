@@ -3777,8 +3777,8 @@ tets_compute_aabb (global_t *g)
   int                 mpiret;
 
   /* init aabb */
-  laabb[0] = laabb[2] = laabb[4] = DBL_MIN;
-  laabb[1] = laabb[3] = laabb[5] = DBL_MIN;
+  laabb[0] = laabb[2] = laabb[4] = -DBL_MAX;
+  laabb[1] = laabb[3] = laabb[5] = -DBL_MAX;
 
   for (itz = 0; itz < g->tets->elem_count; itz++) {
     tet = (tets_t *) sc_array_index (g->tets, itz);
