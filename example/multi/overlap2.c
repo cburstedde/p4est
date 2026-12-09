@@ -133,6 +133,8 @@
  *       Furthermore, this cannot be combined with -a, -b and -c, as we use
  *       only global communicators for simplicity and the tetrahedra mesh
  *       cannot be refined according to some minimum level.
+ *       TetGen or Triangle output files (.node and .ele) can be converted to
+ *       the required scda format by use of the tetgen_to_scda.py python script.
  */
 
 #include <sc_notify.h>
