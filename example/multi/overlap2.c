@@ -961,9 +961,8 @@ overlap_consumer_producer_notify (overlap_global_t *g)
       mpiret =
         sc_MPI_Irecv_bytes (rb->ops.array, num_ops * p->point_size,
                             rb->rank, COMM_TAG_CONSDATA, p->glocomm,
-                            (sc_MPI_Request *) sc_array_index_int (p->
-                                                                   recv_reqs,
-                                                                   i));
+                            (sc_MPI_Request *)
+                            sc_array_index_int (p->recv_reqs, i));
       SC_CHECK_MPI (mpiret);
     }
   }
@@ -1186,10 +1185,9 @@ overlap_producer_interpolate (overlap_producer_t *p)
         sc_MPI_Isend_bytes (rb->ops.array,
                             rb->ops.elem_count * p->point_size,
                             rb->rank, COMM_TAG_PRODATA, p->glocomm,
-                            (sc_MPI_Request *) sc_array_index_int (p->
-                                                                   send_reqs,
-                                                                   prod_indices
-                                                                   [i]));
+                            (sc_MPI_Request *)
+                            sc_array_index_int (p->send_reqs,
+                                                prod_indices[i]));
       SC_CHECK_MPI (mpiret);
     }
 
@@ -2826,8 +2824,7 @@ simple_consumer_write_vtk (consumer_t *c)
   p4est_vtk_context_t *con_context;
 
   /* allocate context and set parameters */
-  con_context =
-    p4est_vtk_context_new (c->con4est, P4EST_STRING "_consumer");
+  con_context = p4est_vtk_context_new (c->con4est, P4EST_STRING "_consumer");
   p4est_vtk_context_set_geom (con_context, c->congeom);
   p4est_vtk_context_set_continuous (con_context, 1);
 
@@ -2858,8 +2855,7 @@ simple_producer_write_vtk (producer_t *p)
   p4est_vtk_context_t *pro_context;
 
   /* allocate context and set parameters */
-  pro_context =
-    p4est_vtk_context_new (p->pro4est, P4EST_STRING "_producer");
+  pro_context = p4est_vtk_context_new (p->pro4est, P4EST_STRING "_producer");
   p4est_vtk_context_set_geom (pro_context, p->progeom);
   p4est_vtk_context_set_continuous (pro_context, 1);
 
