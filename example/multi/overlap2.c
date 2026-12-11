@@ -93,7 +93,8 @@
  * To do this the tetrahedra have to be passed in an scda file format that
  * contains a single array section. The array has to contain 12 (or 9 in 2D)
  * double values per cell representing the 3D coordinates of its 4 (3 in 2D)
- * corners.
+ * corners. It can be created from TetGen/Triangle output using the
+ * tetgen_to_scda.py python script.
  * The producer mesh is still a p4est. Its size is chosen adaptively, such that
  * its domain intersects roughly half of the tetrahedra mesh.
  * Afterwards, we perform the same overset routine as in the simple example.
@@ -126,12 +127,12 @@
  * -v,-t Specify the form of the output. If v is true, vtk output is generated
  *       for both meshes. If t is true, a list of all query points with their
  *       evaluation data is printed to the console. Both default to false.
- * -F    Specify a .scd file that contains a tetrahedra (or triangle in 2D)
+ * -F    Specify a .scd file that contains a tetrahedral (or triangle in 2D)
  *       mesh encoding. This mesh will be read and used as a consumer mesh
  *       instead of a p4est. This option cannot be combined with -e and -r, as
  *       the tetrahedra example offers exactly one example workflow.
  *       Furthermore, this cannot be combined with -a, -b and -c, as we use
- *       only global communicators for simplicity and the tetrahedra mesh
+ *       only global communicators for simplicity and the tetrahedral mesh
  *       cannot be refined according to some minimum level.
  *       TetGen or Triangle output files (.node and .ele) can be converted to
  *       the required scda format by use of the tetgen_to_scda.py python script.
