@@ -87,6 +87,20 @@
  * "simple_" overset example. If desired, the adaptive refinement workflow can
  * be called before.
  *
+ * In the "tets_" section of this example we implement an example workflow
+ * for using a tetrahedra (2D: triangle) mesh as consumer instead of a p4est.
+ * In this scenario the mesh is read from file using the -F option.
+ * To do this the tetrahedra have to be passed in an scda file format that
+ * contains a single array section. The array has to contain 12 (or 9 in 2D)
+ * double values per cell representing the 3D coordinates of its 4 (3 in 2D)
+ * corners. It can be created from TetGen/Triangle output using the
+ * tetgen_to_scda.py python script.
+ * The producer mesh is still a p4est. Its size is chosen adaptively, such that
+ * its domain intersects roughly half of the tetrahedra mesh.
+ * Afterwards, we perform the same overset routine as in the simple example.
+ * In particular, we query all cell centers and supply them with solution data
+ * that increases towards one specific point in space.
+ *
  * Usage: p4est_overlap
  * with the following command line options
  * -e    Specify the mappings for the examples. Defaults to 0.
@@ -113,11 +127,21 @@
  * -v,-t Specify the form of the output. If v is true, vtk output is generated
  *       for both meshes. If t is true, a list of all query points with their
  *       evaluation data is printed to the console. Both default to false.
+ * -F    Specify a .scd file that contains a tetrahedral (or triangle in 2D)
+ *       mesh encoding. This mesh will be read and used as a consumer mesh
+ *       instead of a p4est. This option cannot be combined with -e and -r, as
+ *       the tetrahedra example offers exactly one example workflow.
+ *       Furthermore, this cannot be combined with -a, -b and -c, as we use
+ *       only global communicators for simplicity and the tetrahedral mesh
+ *       cannot be refined according to some minimum level.
+ *       TetGen or Triangle output files (.node and .ele) can be converted to
+ *       the required scda format by use of the tetgen_to_scda.py python script.
  */
 
 #include <sc_notify.h>
 #include <sc_options.h>
 #include <sc_flops.h>
+#include <sc_scda.h>
 #ifndef P4_TO_P8
 #include <p4est_extended.h>
 #include <p4est_search.h>
@@ -935,10 +959,10 @@ overlap_consumer_producer_notify (overlap_global_t *g)
 
       /* receive the array of simple_point_t data and store it in the buffer */
       mpiret =
-        sc_MPI_Irecv (rb->ops.array, num_ops * p->point_size,
-                      sc_MPI_BYTE, rb->rank, COMM_TAG_CONSDATA, p->glocomm,
-                      (sc_MPI_Request *) sc_array_index_int (p->recv_reqs,
-                                                             i));
+        sc_MPI_Irecv_bytes (rb->ops.array, num_ops * p->point_size,
+                            rb->rank, COMM_TAG_CONSDATA, p->glocomm,
+                            (sc_MPI_Request *)
+                            sc_array_index_int (p->recv_reqs, i));
       SC_CHECK_MPI (mpiret);
     }
   }
@@ -979,10 +1003,11 @@ overlap_consumer_post_messages (overlap_consumer_t *c)
     }
 
     mpiret =
-      sc_MPI_Isend (sb->ops.array,
-                    sb->ops.elem_count * c->point_size,
-                    sc_MPI_BYTE, sb->rank, COMM_TAG_CONSDATA, c->glocomm,
-                    (sc_MPI_Request *) sc_array_index_int (c->send_reqs, i));
+      sc_MPI_Isend_bytes (sb->ops.array,
+                          sb->ops.elem_count * c->point_size,
+                          sb->rank, COMM_TAG_CONSDATA, c->glocomm,
+                          (sc_MPI_Request *) sc_array_index_int (c->send_reqs,
+                                                                 i));
     SC_CHECK_MPI (mpiret);
   }
 
@@ -1006,10 +1031,11 @@ overlap_consumer_post_messages (overlap_consumer_t *c)
 
     /* receive the array of simple_point_t data and store it in the buffer */
     mpiret =
-      sc_MPI_Irecv (rb->ops.array,
-                    rb->ops.elem_count * c->point_size,
-                    sc_MPI_BYTE, rb->rank, COMM_TAG_PRODATA, c->glocomm,
-                    (sc_MPI_Request *) sc_array_index_int (c->recv_reqs, i));
+      sc_MPI_Irecv_bytes (rb->ops.array,
+                          rb->ops.elem_count * c->point_size,
+                          rb->rank, COMM_TAG_PRODATA, c->glocomm,
+                          (sc_MPI_Request *) sc_array_index_int (c->recv_reqs,
+                                                                 i));
     SC_CHECK_MPI (mpiret);
   }
 }
@@ -1156,12 +1182,12 @@ overlap_producer_interpolate (overlap_producer_t *p)
         snapshot.iwtime;
       /* send the requested producer data back in a nonblocking way */
       mpiret =
-        sc_MPI_Isend (rb->ops.array,
-                      rb->ops.elem_count * p->point_size,
-                      sc_MPI_BYTE, rb->rank, COMM_TAG_PRODATA, p->glocomm,
-                      (sc_MPI_Request *) sc_array_index_int (p->send_reqs,
-                                                             prod_indices
-                                                             [i]));
+        sc_MPI_Isend_bytes (rb->ops.array,
+                            rb->ops.elem_count * p->point_size,
+                            rb->rank, COMM_TAG_PRODATA, p->glocomm,
+                            (sc_MPI_Request *)
+                            sc_array_index_int (p->send_reqs,
+                                                prod_indices[i]));
       SC_CHECK_MPI (mpiret);
     }
 
@@ -1781,6 +1807,8 @@ typedef struct global
 {
   /* mesh overset context */
   sc_MPI_Comm         glocomm;
+  int                 glosize;
+  int                 glorank;
   int                 prooffset;
   int                 conoffset;
   producer_t          pro, *p;
@@ -1796,6 +1824,15 @@ typedef struct global
   int                 proprocs;
   int                 conprocs;
   int                 partition_for_loadbalance;
+
+  /* tetrahedral example */
+  const char         *input_file;
+  sc_array_t         *tets;
+  sc_array_t         *queries;
+  double              aabb[6];
+  double              lengths[3];
+  int                 nbricks[3];
+  p4est_connectivity_t *proconn;
 }
 global_t;
 
@@ -1820,12 +1857,14 @@ coordinate_point_t;
 
 typedef void        (*coordinate_invmap_t) (p4est_connectivity_t *conn,
                                             p4est_topidx_t which_tree,
-                                            coordinate_point_t * cp);
+                                            coordinate_point_t * cp,
+                                            void *user);
 
 typedef struct coordinate_user_context
 {
   coordinate_invmap_t invmap;
   p4est_connectivity_t *conn;
+  void               *user;
 }
 coordinate_usr_ctx_t;
 
@@ -1837,7 +1876,7 @@ coordinate_usr_ctx_t;
 static void
 coordinate_cube_invmap (p4est_connectivity_t *conn,
                         p4est_topidx_t which_tree, const double xyz[3],
-                        double abc[3]);
+                        double abc[3], void *user);
 
 #endif /* P4EST_ENABLE_DEBUG */
 
@@ -1883,7 +1922,7 @@ coordinate_cube_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
   /* verify inverse mapping */
   memset (cp, -1, sizeof (coordinate_point_t));
   memcpy (cp->xyz, xyz, 3 * sizeof (double));
-  coordinate_cube_invmap (conn, which_tree, cp);
+  coordinate_cube_invmap (conn, which_tree, cp, NULL);
   P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
                 fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
                 fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
@@ -1892,13 +1931,15 @@ coordinate_cube_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 
 static void
 coordinate_cube_invmap (p4est_connectivity_t *conn,
-                        p4est_topidx_t which_tree, coordinate_point_t *cp)
+                        p4est_topidx_t which_tree, coordinate_point_t *cp,
+                        void *user)
 {
   double              a, co, si;
   double              abc[3];
   double             *vert;
   p4est_topidx_t      vind;
 
+  P4EST_ASSERT (user = NULL);
   P4EST_ASSERT (conn != NULL && conn->vertices != NULL);
   P4EST_ASSERT (0 <= which_tree && which_tree < conn->num_trees);
   vind = conn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
@@ -1923,7 +1964,7 @@ coordinate_cube_invmap (p4est_connectivity_t *conn,
 static void
 coordinate_curved_invmap
   (p4est_connectivity_t *conn, p4est_topidx_t which_tree,
-   coordinate_point_t *cp);
+   coordinate_point_t *cp, void *user);
 
 static int          nbricks[12] = {
 #ifdef P4_TO_P8
@@ -1976,7 +2017,7 @@ coordinate_curved_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 #ifdef P4EST_ENABLE_DEBUG
   memset (cp, -1, sizeof (coordinate_point_t));
   memcpy (cp->xyz, xyz, 3 * sizeof (double));
-  coordinate_curved_invmap (conn, which_tree, cp);
+  coordinate_curved_invmap (conn, which_tree, cp, NULL);
   P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
                 fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
                 fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
@@ -1985,11 +2026,14 @@ coordinate_curved_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 
 static void
 coordinate_curved_invmap (p4est_connectivity_t *conn,
-                          p4est_topidx_t which_tree, coordinate_point_t *cp)
+                          p4est_topidx_t which_tree, coordinate_point_t *cp,
+                          void *user)
 {
   double             *vert;
   double              abc[3];
   p4est_topidx_t      vind;
+
+  P4EST_ASSERT (user == NULL);
 
   abc[0] = cp->xyz[0];
   abc[1] = cp->xyz[1];
@@ -2023,7 +2067,7 @@ coordinate_curved_invmap (p4est_connectivity_t *conn,
 static void
 coordinate_brick_invmap
   (p4est_connectivity_t *conn, p4est_topidx_t which_tree,
-   coordinate_point_t *cp);
+   coordinate_point_t *cp, void *user);
 
 static void
 coordinate_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
@@ -2064,7 +2108,7 @@ coordinate_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 #ifdef P4EST_ENABLE_DEBUG
   memset (cp, -1, sizeof (coordinate_point_t));
   memcpy (cp->xyz, xyz, 3 * sizeof (double));
-  coordinate_brick_invmap (conn, which_tree, cp);
+  coordinate_brick_invmap (conn, which_tree, cp, NULL);
   P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
                 fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
                 fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
@@ -2073,13 +2117,15 @@ coordinate_brick_map (p4est_geometry_t *geom, p4est_topidx_t which_tree,
 
 static void
 coordinate_brick_invmap (p4est_connectivity_t *conn,
-                         p4est_topidx_t which_tree, coordinate_point_t *cp)
+                         p4est_topidx_t which_tree, coordinate_point_t *cp,
+                         void *user)
 {
   double              a, co, si, x;
   double              abc[3];
   double             *vert;
   p4est_topidx_t      vind;
 
+  P4EST_ASSERT (user == NULL);
   P4EST_ASSERT (conn != NULL && conn->vertices != NULL);
   P4EST_ASSERT (0 <= which_tree && which_tree < conn->num_trees);
   vind = conn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
@@ -2105,9 +2151,91 @@ coordinate_brick_invmap (p4est_connectivity_t *conn,
 }
 
 static void
+coordinate_scaled_brick_invmap
+  (p4est_connectivity_t *conn, p4est_topidx_t which_tree,
+   coordinate_point_t *cp, void *user);
+
+static void
+coordinate_scaled_brick_map (p4est_geometry_t *geom,
+                             p4est_topidx_t which_tree, const double abc[3],
+                             double xyz[3])
+{
+  global_t           *g;
+#ifdef P4EST_ENABLE_DEBUG
+  coordinate_point_t  coordinate_point, *cp = &coordinate_point;
+#endif
+  double             *vert;
+  p4est_topidx_t      vind;
+
+  P4EST_ASSERT (geom != NULL);
+  P4EST_ASSERT (geom->X == coordinate_scaled_brick_map);
+  g = (global_t *) geom->user;
+  P4EST_ASSERT (g->proconn != NULL && g->proconn->vertices != NULL);
+  vind = g->proconn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
+  vert = &g->proconn->vertices[3 * vind + 0];
+
+  /* scale brick to bounding box */
+  xyz[0] = g->aabb[0] - 0.25 * g->lengths[0] +
+    (vert[0] + abc[0]) / g->nbricks[0] * g->lengths[0] * 1.5;
+  xyz[1] = g->aabb[2] + 0.25 * g->lengths[1] +
+    (vert[1] + abc[1]) / g->nbricks[1] * g->lengths[1] * 0.5;
+#ifdef P4_TO_P8
+  xyz[2] = g->aabb[4] - 0.25 * g->lengths[2] +
+    (vert[2] + abc[2]) / g->nbricks[2] * g->lengths[2] * 1.5;
+#else
+  xyz[2] = 0.;
+#endif
+
+#ifdef P4EST_ENABLE_DEBUG
+  /* test inverse mapping for consistency */
+  memset (cp, -1, sizeof (coordinate_point_t));
+  memcpy (cp->xyz, xyz, 3 * sizeof (double));
+  coordinate_scaled_brick_invmap (g->proconn, which_tree, cp, g);
+  P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
+                fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
+                fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
+#endif
+}
+
+static void
+coordinate_scaled_brick_invmap (p4est_connectivity_t *conn,
+                                p4est_topidx_t which_tree,
+                                coordinate_point_t *cp, void *user)
+{
+  double              abc[3];
+  double             *vert;
+  p4est_topidx_t      vind;
+  global_t           *g;
+
+  P4EST_ASSERT (user != NULL);
+  g = (global_t *) user;
+  P4EST_ASSERT (g->proconn != NULL && g->proconn->vertices != NULL);
+  P4EST_ASSERT (0 <= which_tree && which_tree < g->proconn->num_trees);
+  vind = g->proconn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
+  vert = &g->proconn->vertices[3 * vind + 0];
+
+  /* shift back */
+  abc[0] =
+    ((cp->xyz[0] - g->aabb[0]) / g->lengths[0] + 0.25) * g->nbricks[0] / 1.5;
+  abc[1] =
+    ((cp->xyz[1] - g->aabb[2]) / g->lengths[1] - 0.25) * g->nbricks[1] / 0.5;
+#ifdef P4_TO_P8
+  abc[2] =
+    ((cp->xyz[2] - g->aabb[4]) / g->lengths[2] + 0.25) * g->nbricks[2] / 1.5;
+#else
+  abc[2] = 0;
+#endif
+
+  /* shift by brick position */
+  cp->inv[0] = abc[0] - vert[0];
+  cp->inv[1] = abc[1] - vert[1];
+  cp->inv[2] = abc[2] - vert[2];
+}
+
+static void
 coordinate_producer_unit_invmap
   (p4est_connectivity_t *conn, p4est_topidx_t which_tree,
-   coordinate_point_t *cp);
+   coordinate_point_t *cp, void *user);
 
 static void
 coordinate_producer_unit_map (p4est_geometry_t *geom,
@@ -2137,7 +2265,7 @@ coordinate_producer_unit_map (p4est_geometry_t *geom,
 #ifdef P4EST_ENABLE_DEBUG
   memset (cp, -1, sizeof (coordinate_point_t));
   memcpy (cp->xyz, xyz, 3 * sizeof (double));
-  coordinate_producer_unit_invmap (conn, which_tree, cp);
+  coordinate_producer_unit_invmap (conn, which_tree, cp, NULL);
   P4EST_ASSERT (fabs (abc[0] - cp->inv[0]) < SC_1000_EPS &&
                 fabs (abc[1] - cp->inv[1]) < SC_1000_EPS &&
                 fabs (abc[2] - cp->inv[2]) < SC_1000_EPS);
@@ -2147,11 +2275,12 @@ coordinate_producer_unit_map (p4est_geometry_t *geom,
 static void
 coordinate_producer_unit_invmap (p4est_connectivity_t *conn,
                                  p4est_topidx_t which_tree,
-                                 coordinate_point_t *cp)
+                                 coordinate_point_t *cp, void *user)
 {
   double             *vert;
   p4est_topidx_t      vind;
 
+  P4EST_ASSERT (user == NULL);
   P4EST_ASSERT (conn != NULL && conn->vertices != NULL);
   P4EST_ASSERT (0 <= which_tree && which_tree < conn->num_trees);
   vind = conn->tree_to_vertex[P4EST_CHILDREN * which_tree + 0];
@@ -2212,7 +2341,7 @@ coordinate_intersect_fn (p4est_t *p4est, p4est_topidx_t which_tree,
   /* transform point back to producer reference */
   if (cp->which_tree != which_tree) {
     /* we enter a new tree in the search and have a new inverse mapping */
-    usr_ctx->invmap (usr_ctx->conn, which_tree, cp);
+    usr_ctx->invmap (usr_ctx->conn, which_tree, cp, usr_ctx->user);
     cp->which_tree = which_tree;
   }
 
@@ -2695,8 +2824,7 @@ simple_consumer_write_vtk (consumer_t *c)
   p4est_vtk_context_t *con_context;
 
   /* allocate context and set parameters */
-  con_context =
-    p4est_vtk_context_new (c->con4est, P4EST_STRING "_consumer");
+  con_context = p4est_vtk_context_new (c->con4est, P4EST_STRING "_consumer");
   p4est_vtk_context_set_geom (con_context, c->congeom);
   p4est_vtk_context_set_continuous (con_context, 1);
 
@@ -2727,8 +2855,7 @@ simple_producer_write_vtk (producer_t *p)
   p4est_vtk_context_t *pro_context;
 
   /* allocate context and set parameters */
-  pro_context =
-    p4est_vtk_context_new (p->pro4est, P4EST_STRING "_producer");
+  pro_context = p4est_vtk_context_new (p->pro4est, P4EST_STRING "_producer");
   p4est_vtk_context_set_geom (pro_context, p->progeom);
   p4est_vtk_context_set_continuous (pro_context, 1);
 
@@ -3350,18 +3477,648 @@ adaptive_refine_fn (p4est_t *p4est, p4est_topidx_t which_tree,
 }
 
 /* ---------------------------------------------------------------------- */
+/*                         TETRAHEDRA APPLICATION                         */
+/* ---------------------------------------------------------------------- */
+/* Functionality to read a consumer tetrahedra mesh from file and use it
+ * in an overset. */
+
+#define TET_CORNERS (P4EST_DIM + 1)
+
+/* struct representing a triangle */
+typedef struct tetrahedron
+{
+  /* the coordinates of the three 2D / four 3D corners */
+  double              coords[3 * TET_CORNERS];
+}
+tets_t;
+
+/* Read in a set of tetrahedra passed in as a correctly formatted scda file.
+ *
+ * This function reads in tetrahedra from an scda file containing a single array
+ * data section, which contains a set of tetrahedra. Each tetrahedron is encoded
+ * by the 12 doubles necessary to describe its four corners in 3D. The
+ * tetrahedra are read in parallel according to a uniform partition.
+ * In 2D triangles this function reads triangles encoded as 9 doubles that
+ * describe the three corners. */
+static void
+tets_read_scda_file (global_t *g)
+{
+  sc_scda_fcontext_t *fc;
+  char                section_type;
+  char                read_user_string[SC_SCDA_USER_STRING_BYTES + 1];
+  size_t              elem_count, elem_size, local_elem_count;
+  sc_array_t         *elem_counts, *data;
+  int                 decode;
+  size_t              len, it;
+  sc_scda_ferror_t    errcode;
+  uint64_t            rank_offset, next_rank_offset;
+  int                 ir;
+  tets_t             *tet;
+
+  /* open the file for reading */
+  fc =
+    sc_scda_fopen_read (g->glocomm, g->input_file, read_user_string, &len,
+                        NULL, &errcode);
+  SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
+                  "sc_scda_fopen_read " "failed");
+  P4EST_GLOBAL_PRODUCTIONF ("Opened file with header \"%s\"\n",
+                            read_user_string);
+
+  /* start reading in triangles */
+  fc =
+    sc_scda_fread_section_header (fc, read_user_string, &len, &section_type,
+                                  &elem_count, &elem_size, &decode, &errcode);
+  SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
+                  "sc_scda_fread_section_header failed for number of meshes");
+  P4EST_ASSERT (section_type == 'A');
+  P4EST_ASSERT (strcmp (read_user_string, "Cells") == 0);
+  P4EST_ASSERT (elem_size == 24 * TET_CORNERS); /* 4 points with 3 double coordinates each */
+
+  /* compute partition of the elements between the processes */
+  elem_counts = sc_array_new_count (sizeof (sc_scda_ulong), g->glosize);
+  sc_array_memset (elem_counts, 0);
+  rank_offset = 0;
+  for (ir = 0; ir < g->glosize; ir++) {
+    next_rank_offset =
+      p4est_partition_cut_uint64 ((uint64_t) elem_count, ir + 1, g->glosize);
+    *((sc_scda_ulong *) sc_array_index_int (elem_counts, ir))
+      = (sc_scda_ulong) next_rank_offset - rank_offset;
+    rank_offset = next_rank_offset;
+  }
+  local_elem_count = *(size_t *) sc_array_index_int (elem_counts, g->glorank);
+
+  /* read data from file */
+  data = sc_array_new_count (elem_size, local_elem_count);
+  fc =
+    sc_scda_fread_array_data (fc, data, elem_counts, elem_size, 0, &errcode);
+  SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
+                  "sc_scda_fread_array_data failed for triangles");
+
+  /* convert the data to an array of triangles */
+  g->tets = sc_array_new_count (sizeof (tets_t), local_elem_count);
+  for (it = 0; it < g->tets->elem_count; it++) {
+    tet = (tets_t *) sc_array_index (g->tets, it);
+    memcpy (tet->coords, sc_array_index (data, it),
+            3 * TET_CORNERS * sizeof (double));
+  }
+  P4EST_GLOBAL_PRODUCTIONF
+    ("Read in %lld tetrahedra in parallel from file %s\n",
+     (long long) elem_count, g->input_file);
+
+  /* cleanup */
+  sc_array_destroy (data);
+  sc_array_destroy (elem_counts);
+
+  /* close the file */
+  sc_scda_fclose (fc, &errcode);
+  SC_CHECK_ABORT (sc_scda_ferror_is_success (errcode),
+                  "scda_fclose after read failed");
+}
+
+/* we define this function outside of the refinement section as it can only be
+ * applied for the tetrahedra example */
+static int
+tets_refine_geometrical_fn (p4est_t *p4est, p4est_topidx_t which_tree,
+                            p4est_quadrant_t *quadrant)
+{
+  global_t           *g;
+  double              qxyz[3];
+  double              phys[3] = { 0, 0, 0 };
+  double              dist;
+
+  P4EST_ASSERT (p4est != NULL);
+  P4EST_ASSERT (p4est->user_pointer != NULL);
+  g = (global_t *) p4est->user_pointer;
+
+  /* transform producer quadrant center to physical using map */
+  coordinate_get_quadrant_center (quadrant, qxyz);
+  g->p->progeom->X (g->p->progeom, which_tree, qxyz, phys);
+
+  /* compute scaled distance from point of interest */
+  phys[0] = (phys[0] - g->aabb[0]) * 2. / g->lengths[0] - 0.6;
+  phys[1] = (phys[1] - g->aabb[2]) * 2. / g->lengths[1] - 0.8;
+#ifdef P4_TO_P8
+  phys[2] = (phys[2] - g->aabb[4]) * 2. / g->lengths[2] - 1.;
+#else
+  phys[2] = 0;
+#endif
+
+  dist = sqrt (phys[0] * phys[0] + phys[1] * phys[1] + phys[2] * phys[2]);
+
+  /* refine quadrants that are close enough to point of interest */
+  if (quadrant->level < g->refinement_maxlevel - floor (dist / 0.1)) {
+    return 1;
+  }
+
+  return 0;
+}
+
+static double
+tets_evaluate (double pxyz[3], global_t *g)
+{
+  double              r[3];
+
+  P4EST_ASSERT (pxyz != NULL);
+
+  r[0] = (pxyz[0] - g->aabb[0]) * 2. / g->lengths[0] - 0.6;
+  r[1] = (pxyz[1] - g->aabb[2]) * 2. / g->lengths[1] - 0.8;
+#ifdef P4_TO_P8
+  r[2] = (pxyz[2] - g->aabb[4]) * 2. / g->lengths[2] - 1;
+#else
+  r[2] = 0.;
+#endif
+  return
+    .1 + .9 * exp (-0.5 * (SC_SQR (r[0]) + SC_SQR (r[1]) + SC_SQR (r[2])));
+}
+
+static void
+tets_producer_init_quadrants_fn (p4est_iter_volume_info_t *info,
+                                 void *user_data)
+{
+  p4est_quadrant_t   *q;
+  simple_data_t      *d;
+  global_t           *g;
+  double              qxyz[3], phys[3];
+
+  P4EST_ASSERT (info != NULL && info->p4est != NULL);
+
+  g = (global_t *) info->p4est->user_pointer;
+  P4EST_ASSERT (info->quad != NULL);
+  q = info->quad;
+  d = (simple_data_t *) q->p.user_data;
+  P4EST_ASSERT (d != NULL);
+
+  /* transform consumer quadrant center to physical using map */
+  coordinate_get_quadrant_center (q, qxyz);
+  g->p->progeom->X (g->p->progeom, info->treeid, qxyz, phys);
+
+  /* interpolate prescribed field at that point */
+  d->myvalue = tets_evaluate (phys, g);
+  d->isset = 1;
+
+  P4EST_LDEBUGF ("Producer input tree %d level %d quad %g %g %g\n",
+                 (int) info->treeid, q->level, qxyz[0], qxyz[1], qxyz[2]);
+  P4EST_LDEBUGF ("Producer compute %g %g %g\n", phys[0], phys[1], phys[2]);
+}
+
+static void
+tets_init_producer (global_t *g)
+{
+  producer_t         *p;
+  refine_ctx_t        producer_refine_context, *pref_ctx =
+    &producer_refine_context;
+  double              brick_lengths[3], min_length;
+  coordinate_usr_ctx_t *usr_ctx;
+
+  /* set g->p */
+  p = g->p = &g->pro;
+
+  /* setup producer communicator */
+  p->procomm = p->glocomm = g->glocomm;
+  p->prorank = g->glorank;
+
+  /* compute number of bricks required for approximately square quadrants.
+   * We will scale the brick such that it has 1.5 times the extent of the
+   * tetrahedra mesh in x and y direction and 0.5 times the extent in
+   * z direction. */
+  brick_lengths[0] = g->lengths[0] * 1.5;
+  brick_lengths[1] = g->lengths[1] / 2.;
+  min_length = SC_MIN (brick_lengths[0], brick_lengths[1]);
+#ifdef P4_TO_P8
+  brick_lengths[2] = g->lengths[2] * 1.5;
+  min_length = SC_MIN (min_length, brick_lengths[2]);
+  g->nbricks[2] = roundf (brick_lengths[2] / min_length);
+#endif
+  g->nbricks[0] = roundf (brick_lengths[0] / min_length);
+  g->nbricks[1] = roundf (brick_lengths[1] / min_length);
+
+  /* setup producer geometry */
+  p->progeom = &p->producer_geometry;
+  p->progeom->name = "producer";
+  p->progeom->destroy = (p4est_geometry_destroy_t) 0;
+  p->progeom->X = coordinate_scaled_brick_map;
+  p->progeom->user = g;
+  g->proconn = p->proconn = p4est_connectivity_new_brick (g->nbricks[0],
+                                                          g->nbricks[1]
+#ifdef P4_TO_P8
+                                                          , g->nbricks[2]
+#endif
+                                                          , 0, 0
+#ifdef P4_TO_P8
+                                                          , 0
+#endif
+    );
+
+  /* setup producer mesh */
+  p->pro4est = p4est_new_ext (p->procomm, p->proconn, 0, p->pminl, 1,
+                              sizeof (simple_data_t), NULL, NULL);
+
+  /* refine around a point of interest */
+  memset (pref_ctx, 0, sizeof (refine_ctx_t));
+  p->pro4est->user_pointer = g;
+  p4est_refine (p->pro4est, 1, tets_refine_geometrical_fn, NULL);
+
+  /* balance the resulting mesh */
+  p4est_balance (p->pro4est, P4EST_CONNECT_FULL, NULL);
+
+  /* partition the refined p4est */
+  p4est_partition (p->pro4est, 0, NULL);
+
+  /* initialize usr_ctx */
+  g->usr_ctx = usr_ctx = P4EST_ALLOC (coordinate_usr_ctx_t, 1);
+  usr_ctx->conn = g->p->proconn;
+  usr_ctx->invmap = coordinate_scaled_brick_invmap;
+  usr_ctx->user = g;
+}
+
+static void
+tets_query_centers (global_t *g)
+{
+  size_t              itz;
+  tets_t             *tet;
+  simple_point_t     *sp;
+  int                 id, ic;
+  p4est_locidx_t      lquad_idx;
+
+  g->queries =
+    sc_array_new_count (sizeof (simple_point_t), g->tets->elem_count);
+
+  /* query the tetrahedra centroids */
+  lquad_idx = 0;
+  for (itz = 0; itz < g->tets->elem_count; itz++) {
+    sp = (simple_point_t *) sc_array_index (g->queries, itz);
+    tet = (tets_t *) sc_array_index (g->tets, itz);
+    memset (sp->cp.xyz, 0, sizeof (double) * 3);
+    for (id = 0; id < P4EST_DIM; id++) {
+      sp->cp.xyz[id] = 0;
+      for (ic = 0; ic < TET_CORNERS; ic++) {
+        sp->cp.xyz[id] += tet->coords[3 * ic + id];
+      }
+      sp->cp.xyz[id] /= (double) TET_CORNERS;
+    }
+    sp->cp.lnum = lquad_idx++;
+    sp->cp.which_tree = -1;
+    sp->data.myvalue = 0.;
+    sp->data.isset = 0;
+  }
+}
+
+static void
+tets_compute_aabb (global_t *g)
+{
+  size_t              itz;
+  tets_t             *tet;
+  int                 id, ic;
+  double              laabb[6];
+  int                 mpiret;
+
+  /* init aabb */
+  laabb[0] = laabb[2] = laabb[4] = -DBL_MAX;
+  laabb[1] = laabb[3] = laabb[5] = -DBL_MAX;
+
+  for (itz = 0; itz < g->tets->elem_count; itz++) {
+    tet = (tets_t *) sc_array_index (g->tets, itz);
+    /* check for each corner coordinate if it affects the bounding box */
+    for (ic = 0; ic < TET_CORNERS; ic++) {
+      for (id = 0; id < 3; id++) {
+        /* for the upcoming allreduce we compute -laabb as a maximum */
+        laabb[2 * id] = SC_MAX (laabb[2 * id], -tet->coords[ic * 3 + id]);
+        laabb[2 * id + 1] =
+          SC_MAX (laabb[2 * id + 1], tet->coords[ic * 3 + id]);
+      }
+    }
+  }
+
+  /* compute the global aabb on all processes */
+  mpiret =
+    sc_MPI_Allreduce (laabb, g->aabb, 6, sc_MPI_DOUBLE, sc_MPI_MAX,
+                      g->glocomm);
+  SC_CHECK_MPI (mpiret);
+  g->aabb[0] = -g->aabb[0];
+  g->aabb[2] = -g->aabb[2];
+  g->aabb[4] = -g->aabb[4];
+  g->lengths[0] = g->aabb[1] - g->aabb[0];
+  g->lengths[1] = g->aabb[3] - g->aabb[2];
+#ifdef P4_TO_P8
+  g->lengths[2] = g->aabb[5] - g->aabb[4];
+#else
+  g->lengths[2] = 0.;
+#endif
+}
+
+static void
+tets_partition (global_t *g)
+{
+  /* query centers of each tetrahedron */
+  tets_query_centers (g);
+
+  /* init all quadrant data to zero, just to be sure */
+  p4est_reset_data (g->p->pro4est, sizeof (int), simple_partition_init_fn,
+                    NULL);
+
+  /* perform an exchange and count queries found in each quadrant */
+  overlap_exchange (g->p->pro4est, g->queries, g->glocomm, g->glocomm, 0, 0,
+                    simple_intersect_fn, simple_partition_fn, g->usr_ctx);
+
+  /* repartition p4est based on the amount of queries found on each process */
+  p4est_partition (g->p->pro4est, 1, simple_producer_weight_fn);
+
+  /* reset quadrant data to previous size */
+  p4est_reset_data (g->p->pro4est, sizeof (simple_data_t), NULL, NULL);
+
+  /* free queries again */
+  sc_array_destroy_null (&g->queries);
+}
+
+static void
+tets_exchange (global_t *g)
+{
+  P4EST_ASSERT (g != NULL);
+  P4EST_ASSERT (g->p->pro4est != NULL);
+  P4EST_ASSERT (g->queries != NULL);
+
+  /* perform exchange */
+  overlap_exchange (g->p->pro4est, g->queries, g->glocomm, g->glocomm, 0, 0,
+                    simple_intersect_fn, simple_interpolate_fn, g->usr_ctx);
+}
+
+/* Print the coordinates of a tetrahedron to a given file. */
+static void
+tets_print_tet (FILE *file, tets_t *tet)
+{
+  int                 ip;
+
+  for (ip = 0; ip < TET_CORNERS; ip++) {
+    fprintf (file,
+             "          %16.8e %16.8e %16.8e\n",
+             tet->coords[3 * ip], tet->coords[3 * ip + 1],
+             tet->coords[3 * ip + 2]);
+  }
+}
+
+/* Write the local triangles to vtk. */
+static void
+tets_write_local_tets_to_vtk (global_t *g)
+{
+  FILE               *file;
+  char                file_name[BUFSIZ];
+  size_t              itz, skz;
+  int                 ip;
+  tets_t             *tet;
+  size_t              num_tets;
+  simple_point_t     *sp;
+
+  snprintf (file_name, BUFSIZ, P4EST_STRING "_consumer_%04d.vtu", g->glorank);
+  file = fopen (file_name, "wb");
+
+  /* print_header */
+  num_tets = g->tets->elem_count;
+  fprintf (file, "<?xml version=\"1.0\"?>\n");
+  fprintf (file, "<VTKFile type=\"UnstructuredGrid\" version=\"0.1\"");
+  fprintf (file, " byte_order=\"LittleEndian\">\n");
+  fprintf (file, "  <UnstructuredGrid>\n");
+  fprintf (file,
+           "    <Piece NumberOfPoints=\"%lld\" NumberOfCells=\"%lld\">\n",
+           (long long) TET_CORNERS * num_tets, (long long) num_tets);
+
+  /* write points */
+  fprintf (file, "      <Points>\n");
+  fprintf (file, "        <DataArray type=\"%s\" Name=\"Position\""
+           " NumberOfComponents=\"3\" format=\"%s\">\n", "Float32", "ascii");
+  for (itz = 0; itz < g->tets->elem_count; itz++) {
+    tet = (tets_t *) sc_array_index (g->tets, itz);
+    tets_print_tet (file, tet);
+  }
+  fprintf (file, "        </DataArray>\n");
+  fprintf (file, "      </Points>\n");
+
+  /* write cells */
+  fprintf (file, "      <Cells>\n");
+  fprintf (file,
+           "        <DataArray type=\"%s\" Name=\"connectivity\""
+           " format=\"%s\">\n", "Int32", "ascii");
+  for (itz = 0; itz < num_tets; ++itz) {
+    fprintf (file, "         ");
+    for (ip = 0; ip < TET_CORNERS; ip++) {
+      fprintf (file, " %lld", (long long) TET_CORNERS * itz + ip);
+    }
+    fprintf (file, "\n");
+  }
+  fprintf (file, "        </DataArray>\n");
+
+  /* write cell offsets */
+  fprintf (file, "        <DataArray type=\"%s\" Name=\"offsets\""
+           " format=\"%s\">\n", "Int32", "ascii");
+  fprintf (file, "         ");
+  for (itz = 1, skz = 1; itz <= num_tets; itz++, skz++) {
+    fprintf (file, " %lld", (long long) (TET_CORNERS * itz));
+    if (!(skz % 8) && itz != num_tets)
+      fprintf (file, "\n         ");
+  }
+  fprintf (file, "\n");
+  fprintf (file, "        </DataArray>\n");
+
+  /* write cell types */
+  fprintf (file, "        <DataArray type=\"UInt8\" Name=\"types\""
+           " format=\"%s\">\n", "ascii");
+  fprintf (file, "         ");
+  for (itz = 0, skz = 1; itz < num_tets; itz++, skz++) {
+#ifndef P4_TO_P8
+    fprintf (file, " %d", 5);   /* 5 denotes a triangle in vtk */
+#else
+    fprintf (file, " %d", 10);  /* 10 denotes a tetrahedron in vtk */
+#endif
+    if (!(skz % 20) && itz != (num_tets - 1))
+      fprintf (file, "\n         ");
+  }
+  fprintf (file, "\n");
+  fprintf (file, "        </DataArray>\n");
+  fprintf (file, "      </Cells>\n");
+
+  /* write cell mpirank */
+  fprintf (file, "      <CellData Scalars=\"mpirank,interpolation\">\n");
+  fprintf (file,
+           "        <DataArray type=\"%s\" Name=\"mpirank\""
+           " format=\"%s\">\n", "Int32", "ascii");
+  fprintf (file, "         ");
+  for (itz = 0, skz = 1; itz < num_tets; itz++, skz++) {
+    fprintf (file, " %d", g->glorank);
+    if (!(skz % 20) && itz != (num_tets - 1))
+      fprintf (file, "\n         ");
+  }
+  fprintf (file, "\n");
+  fprintf (file, "        </DataArray>\n");
+
+  /* write cell interpolation */
+  fprintf (file, "        <DataArray type=\"%s\" Name=\"interpolation\""
+           " format=\"%s\">\n", "Float32", "ascii");
+  fprintf (file, "         ");
+  for (itz = 0, skz = 1; itz < num_tets; itz++, skz++) {
+    sp = (simple_point_t *) sc_array_index (g->queries, itz);
+    fprintf (file, " %f", sp->data.myvalue);
+    if (!(skz % 5) && itz != (num_tets - 1))
+      fprintf (file, "\n         ");
+  }
+  fprintf (file, "\n");
+  fprintf (file, "        </DataArray>\n");
+  fprintf (file, "      </CellData>\n");
+
+  /* write footer */
+  fprintf (file, "    </Piece>\n");
+  fprintf (file, "  </UnstructuredGrid>\n");
+  fprintf (file, "</VTKFile>\n");
+
+  fclose (file);
+}
+
+/* Write a .pvtu file including the local .vtu files from all processes. */
+static void
+tets_write_tets_pvtu (global_t *g)
+{
+  FILE               *file;
+  char                file_name[BUFSIZ];
+  int                 ir;
+
+  /* determine file name from role and mesh id */
+  snprintf (file_name, BUFSIZ, P4EST_STRING "_consumer.pvtu");
+  file = fopen (file_name, "wb");
+
+  /* write header */
+  fprintf (file, "<?xml version=\"1.0\"?>\n");
+  fprintf (file, "<VTKFile type=\"PUnstructuredGrid\" version=\"0.1\"");
+  fprintf (file, " byte_order=\"LittleEndian\">\n");
+  fprintf (file, "  <PUnstructuredGrid GhostLevel=\"0\">\n");
+  fprintf (file, "    <PPoints>\n");
+  fprintf (file, "      <PDataArray type=\"Float32\" Name=\"Position\"");
+  fprintf (file, " NumberOfComponents=\"3\" format=\"ascii\"/>\n");
+  fprintf (file, "    </PPoints>\n");
+  fprintf (file, "    <PCellData Scalars=\"mpirank,interpolation\">\n");
+  fprintf (file, "      <PDataArray type=\"Int32\" Name=\"mpirank\"");
+  fprintf (file, " format=\"ascii\"/>\n");
+  fprintf (file, "      <PDataArray type=\"Float32\" Name=\"interpolation\"");
+  fprintf (file, " format=\"ascii\"/>\n");
+  fprintf (file, "    </PCellData>\n");
+
+  /* add all ranks as piece */
+  for (ir = 0; ir < g->glosize; ir++) {
+    fprintf (file, "    <Piece Source=\"%s_consumer_%04d.vtu\"/>\n",
+             P4EST_STRING, ir);
+  }
+
+  /* write footer and close */
+  fprintf (file, "  </PUnstructuredGrid>\n");
+  fprintf (file, "</VTKFile>\n");
+  fclose (file);
+}
+
+/* Output the results of the last exchange.
+ * If text is true, iterates over all query points in g->c->query_xyz and prints
+ * their data in a convenient format.
+ * If vtk is true, vtk output of the consumer mesh (including interpolated data)
+ * and the producer mesh (including quadrant user_data) is created.
+ * Currently only works for one query point per quadrant. */
+static void
+tets_output_results (global_t *g, int text, int vtk)
+{
+  producer_t         *p = g->p;
+  size_t              plnq;
+
+  if (vtk) {
+    /* consumer side vtk output */
+    tets_write_local_tets_to_vtk (g);
+    tets_write_tets_pvtu (g);
+
+    /* producer side vtk output */
+    /* allocate arrays needed for producer side output */
+    plnq = p->pro4est->local_num_quadrants;
+    p->interpolation_data = sc_array_new_count (sizeof (double), plnq);
+
+    /* extract producer data from p4est */
+    p->lquad_idx = 0;
+    p->pro4est->user_pointer = p;
+    p4est_iterate (p->pro4est, NULL, p, simple_producer_extract_vtk_fn,
+#ifdef P4_TO_P8
+                   NULL,
+#endif
+                   NULL, NULL);
+
+    /* write vtk output files */
+    simple_producer_write_vtk (p);
+
+    /* destroy vtk specific arrays */
+    sc_array_destroy (p->interpolation_data);
+  }
+}
+
+static void
+tets_verify (global_t *g)
+{
+  double              norms[2], global_norms[2];
+  double              maxima[2], global_maxima[2];
+  double              sol;
+  size_t              qi;
+  size_t              set_qpoints;
+  long long           num_set, global_num_set;
+  simple_point_t     *sp;
+  int                 mpiret;
+
+  P4EST_GLOBAL_PRODUCTION ("OVERLAP: result verification\n");
+
+  /* compute absolute error and norm of solution */
+  maxima[0] = maxima[1] = 0.;
+  norms[0] = norms[1] = 0.;
+  set_qpoints = 0;
+  for (qi = 0; qi < g->queries->elem_count; qi++) {
+    sp = (simple_point_t *) sc_array_index (g->queries, qi);
+    if (sp->data.isset) {
+      set_qpoints++;
+      sol = tets_evaluate (sp->cp.xyz, g);
+      maxima[0] = SC_MAX (maxima[0], fabs (sol));       /* update solution max norm */
+      norms[0] += sol * sol;    /* add to solution norm */
+      sol -= sp->data.myvalue;
+      maxima[1] = SC_MAX (maxima[1], fabs (sol));       /* update error max norm */
+      norms[1] += sol * sol;    /* add to error norm */
+    }
+  }
+
+  /* determine global norms */
+  global_norms[0] = global_norms[1] = 0.;
+  mpiret =
+    sc_MPI_Reduce (norms, global_norms, 2, sc_MPI_DOUBLE, sc_MPI_SUM, 0,
+                   g->glocomm);
+  SC_CHECK_MPI (mpiret);
+  global_maxima[0] = global_maxima[1] = 0.;
+  mpiret =
+    sc_MPI_Reduce (maxima, global_maxima, 2, sc_MPI_DOUBLE, sc_MPI_MAX, 0,
+                   g->glocomm);
+  SC_CHECK_MPI (mpiret);
+  num_set = (long long) set_qpoints;
+  global_num_set = 0;
+  mpiret =
+    sc_MPI_Reduce (&num_set, &global_num_set, 1, sc_MPI_LONG_LONG_INT,
+                   sc_MPI_SUM, 0, g->glocomm);
+  SC_CHECK_MPI (mpiret);
+
+  P4EST_GLOBAL_PRODUCTIONF ("Euclidean norm of sol %f and err %f. "
+                            "Max norm of sol %f and err %f."
+                            " %lld points received data.\n",
+                            sqrt (global_norms[0]), sqrt (global_norms[1]),
+                            global_maxima[0], global_maxima[1],
+                            global_num_set);
+}
+
+/* ---------------------------------------------------------------------- */
 /*                           EXAMPLE APPLICATIONS                         */
 /* ---------------------------------------------------------------------- */
 /* General example workflow creating a consumer and a producer mesh, refining
  * them and performing a simple overlap before evaluating the results. */
 
 static void
-apps_init (global_t *g, sc_MPI_Comm mpicomm)
+apps_init (global_t *g)
 {
   producer_t         *p;
   consumer_t         *c;
   int                 mpiret;
-  int                 glorank, glosize;
   int                 proconn_offset, conconn_offset;
   refine_ctx_t        consumer_refine_context, *cref_ctx =
     &consumer_refine_context;
@@ -3369,21 +4126,14 @@ apps_init (global_t *g, sc_MPI_Comm mpicomm)
     &producer_refine_context;
   coordinate_usr_ctx_t *usr_ctx;
 
-  /* initialization of communicators */
-  g->glocomm = mpicomm;
-  mpiret = sc_MPI_Comm_rank (g->glocomm, &glorank);
-  SC_CHECK_MPI (mpiret);
-  mpiret = sc_MPI_Comm_size (g->glocomm, &glosize);
-  SC_CHECK_MPI (mpiret);
-
   /* assign consumer and producer process roles */
-  if (glorank < g->conprocs) {
+  if (g->glorank < g->conprocs) {
     c = g->c = &g->con;
   }
   else {
     c = g->c = NULL;
   }
-  if (glorank >= glosize - g->proprocs) {
+  if (g->glorank >= g->glosize - g->proprocs) {
     p = g->p = &g->pro;
   }
   else {
@@ -3391,16 +4141,16 @@ apps_init (global_t *g, sc_MPI_Comm mpicomm)
   }
   /* store offset of communicators in glocomm */
   g->conoffset = 0;
-  g->prooffset = glosize - g->proprocs;
+  g->prooffset = g->glosize - g->proprocs;
 
   /* Create consumer and producer communicators. We use g->con.concomm and
    * g->pro.procomm since Comm_split demands a valid address for all processes. */
   mpiret =
     sc_MPI_Comm_split (g->glocomm, (c != NULL) ? 0 : sc_MPI_UNDEFINED,
-                       glorank, &g->con.concomm);
+                       g->glorank, &g->con.concomm);
   mpiret =
     sc_MPI_Comm_split (g->glocomm, (p != NULL) ? 0 : sc_MPI_UNDEFINED,
-                       glorank, &g->pro.procomm);
+                       g->glorank, &g->pro.procomm);
 
   /***************************** PRODUCER ****************************/
 
@@ -3531,6 +4281,7 @@ apps_init (global_t *g, sc_MPI_Comm mpicomm)
   else {
     usr_ctx->invmap = coordinate_producer_unit_invmap;
   }
+  usr_ctx->user = NULL;         /* only used in tet example */
 
   /**************************** REFINEMENT ***************************/
   /* initialize consumer and producer refinement context */
@@ -3759,6 +4510,67 @@ apps_reset (global_t *g)
   P4EST_FREE (g->usr_ctx);
 }
 
+static void
+tets_init (global_t *g)
+{
+  /* read in the tetrahedra from the passed input file */
+  tets_read_scda_file (g);
+
+  /* compute the axis-aligned bounding box of all tetrahedra to adapt the
+   * size of the producer p4est accordingly */
+  tets_compute_aabb (g);
+
+  /* use the producer_t to define a common p4est producer mesh */
+  tets_init_producer (g);
+}
+
+static void
+tets_run (global_t *g)
+{
+  /* repartition the mesh for better load balance if enabled */
+  if (g->partition_for_loadbalance) {
+    /* creates its own queries and has to be called before query_centers */
+    tets_partition (g);
+  }
+
+  /* query centroids of tetrahedra */
+  tets_query_centers (g);
+
+  /* generate a local set of cell values by interpolating a function */
+  g->p->lquad_idx = 0;
+  g->p->pro4est->user_pointer = g;
+  p4est_iterate (g->p->pro4est, NULL, g, tets_producer_init_quadrants_fn, NULL
+#ifdef P4_TO_P8
+                 , NULL
+#endif
+                 , NULL);
+  g->p->pro4est->user_pointer = g->p;
+
+  /* perform an exchange between the tetrahedra mesh and the producer forest */
+  tets_exchange (g);
+
+  /* verify interpolation yields sensible results */
+  tets_verify (g);
+
+  /* output the results to vtk */
+  tets_output_results (g, g->output_text, g->output_vtk);
+}
+
+static void
+tets_reset (global_t *g)
+{
+  /* free tetrahedra array again */
+  sc_array_destroy_null (&g->queries);
+  sc_array_destroy_null (&g->tets);
+
+  /* free producer p4est mesh */
+  p4est_destroy (g->p->pro4est);
+  p4est_connectivity_destroy (g->p->proconn);
+
+  /* user context for intersection tests */
+  P4EST_FREE (g->usr_ctx);
+}
+
 static int
 usagerr (sc_options_t *opt, const char *msg)
 {
@@ -3839,6 +4651,8 @@ main (int argc, char **argv)
                       "Num children at middle of notify comm tree");
   sc_options_add_int (opt, 'h', "notify_nbot", &notify_nbot, 2,
                       "Num children at bottom of notify comm tree");
+  sc_options_add_string (opt, 'F', "file", &g->input_file, NULL,
+                         "Name of the input file");
 
   /* proceed in run-once loop for clean abort */
   ue = 0;
@@ -3887,19 +4701,52 @@ main (int argc, char **argv)
     if (notify_ntop < 2 || notify_nint < 2 || notify_nbot < 2) {
       ue = usagerr (opt, "Notify communication tree levels greater than 1");
     }
+    if (g->input_file != NULL
+        && (g->conprocs != mpisize || g->proprocs != mpisize ||
+#ifndef P4_TO_P8
+            g->example != 2 || g->refinement_method != 3 ||
+#else
+            g->example != 0 || g->refinement_method != 1 ||
+#endif
+            g->con.cminl != 1)) {
+      ue =
+        usagerr (opt,
+                 "Tetrahedron example (enabled by file name) uses only parameter subset");
+    }
     if (ue) {
       break;
     }
 
-    /* create, refine and partition a consumer and a producer mesh */
-    apps_init (g, mpicomm);
+    /* initialization of communicators */
+    g->glocomm = mpicomm;
+    mpiret = sc_MPI_Comm_rank (g->glocomm, &g->glorank);
+    SC_CHECK_MPI (mpiret);
+    mpiret = sc_MPI_Comm_size (g->glocomm, &g->glosize);
+    SC_CHECK_MPI (mpiret);
 
-    /* create query points, run an exchange and evaluate for simple case */
-    apps_run (g);
+    if (g->input_file == NULL) {
+      /* create, refine and partition a consumer and a producer mesh */
+      apps_init (g);
 
-    /* destroy consumer and producer mesh */
-    apps_reset (g);
+      /* create query points, run an exchange and evaluate for simple case */
+      apps_run (g);
+
+      /* destroy consumer and producer mesh */
+      apps_reset (g);
+    }
+    else {
+      /* run the alternative example with a tetrahedra mesh read from file */
+      /* read in tetrahedra from a file and create a producer brick p4est */
+      tets_init (g);
+
+      /* query tetrahedra centroids, run an exchange and evaluate */
+      tets_run (g);
+
+      /* destroy producer mesh and tetrahedra */
+      tets_reset (g);
+    }
   }
+
   while (0);
   if (ue) {
     sc_options_print_usage (p4est_package_id, SC_LP_ERROR, opt, NULL);

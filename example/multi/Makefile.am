@@ -15,3 +15,5 @@ bin_PROGRAMS += \
 example_multi_p8est_overlap_SOURCES = example/multi/p4est_to_p8est_multi.h \
                                       example/multi/overlap3.c
 endif
+
+EXTRA_DIST += example/multi/tetgen_to_scda.py

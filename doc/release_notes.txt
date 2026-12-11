@@ -21,6 +21,11 @@
 
  - Update build documentation
 
+### Functionality
+
+ - Expand multi example to also couple forests of octrees with tetrahedral
+   meshes.
+
 ## 2.8.8
 
 ### Build system
