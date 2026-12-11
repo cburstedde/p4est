@@ -3562,11 +3562,8 @@ tets_read_scda_file (global_t *g)
             3 * TET_CORNERS * sizeof (double));
   }
   P4EST_GLOBAL_PRODUCTIONF
-    ("Read in %ld tetrahedra in parallel from file %s\n",
-     elem_count, g->input_file);
-  P4EST_INFOF
-    ("After reading in file we have %ld tetrahedra (responsible for %ld)\n",
-     g->tets->elem_count, g->tets->elem_count);
+    ("Read in %lld tetrahedra in parallel from file %s\n",
+     (long long) elem_count, g->input_file);
 
   /* cleanup */
   sc_array_destroy (data);
