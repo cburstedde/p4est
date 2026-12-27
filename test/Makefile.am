@@ -43,6 +43,7 @@ p4est_test_programs += \
         test/p8est_test_mesh_bijective test/p8est_test_conn_transformation \
         test/p8est_test_mesh_corners \
         test/p8est_test_iterate test/p8est_test_lnodes \
+        test/p8est_test_lnodes_edge \
         test/p8est_test_search test/p8est_test_brick \
         test/p8est_test_partition_corr \
         test/p8est_test_conn_complete test/p8est_test_balance_seeds \
@@ -137,6 +138,7 @@ test_p8est_test_conn_transformation_SOURCES = test/test_conn_transformation3.c
 test_p8est_test_brick_SOURCES = test/test_brick3.c
 test_p8est_test_iterate_SOURCES = test/test_iterate3.c
 test_p8est_test_lnodes_SOURCES = test/test_lnodes3.c
+test_p8est_test_lnodes_edge_SOURCES = test/test_lnodes_edge3.c
 test_p8est_test_search_SOURCES = test/test_search3.c
 test_p8est_test_partition_corr_SOURCES = test/test_partition_corr3.c
 test_p8est_test_conn_complete_SOURCES = test/test_conn_complete3.c
