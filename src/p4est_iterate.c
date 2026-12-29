@@ -799,27 +799,25 @@ p4est_iter_init_corner (p4est_iter_corner_args_t * args,
           o = nf / P4EST_FACES;
 
           nf %= P4EST_FACES;
-          if (nnt == nt && nf == f) {
-            faces_count++;
-            continue;
-          }
-
+          /* interior face */
+          if (nnt != nt || nf != f) { 
 #ifndef P4_TO_P8
-          nnc = p4est_face_corners[nf][(o == 0) ? c2 : (1 - c2)];
+            nnc = p4est_face_corners[nf][(o == 0) ? c2 : (1 - c2)];
 #else
-          ref = p8est_face_permutation_refs[f][nf];
-          set = p8est_face_permutation_sets[ref][o];
-          nc2 = p8est_face_permutations[set][c2];
-          nnc = p8est_face_corners[nf][nc2];
+            ref = p8est_face_permutation_refs[f][nf];
+            set = p8est_face_permutation_sets[ref][o];
+            nc2 = p8est_face_permutations[set][c2];
+            nnc = p8est_face_corners[nf][nc2];
 #endif
 
-          for (k = 0; k < count; k++) {
-            if (k == i) {
-              continue;
-            }
-            cside2 = p4est_iter_cside_array_index_int (&(info->sides), k);
-            if (cside2->treeid == nnt && (int) cside2->corner == nnc) {
-              cside2->faces[nf / 2] = faces_count;
+            for (k = 0; k < count; k++) {
+              if (k == i) {
+                continue;
+              }
+              cside2 = p4est_iter_cside_array_index_int (&(info->sides), k);
+              if (cside2->treeid == nnt && (int) cside2->corner == nnc) {
+                cside2->faces[nf / 2] = faces_count;
+              }
             }
           }
           faces_count++;
